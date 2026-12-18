@@ -1485,4 +1485,5 @@ loadProgress();
 loadEnglishProgress();
 loadChineseProgress();
 buildKeypad();
-showLobby();
+if (window.location.hash === "#sudoku") openSudokuGame();
+else showLobby();

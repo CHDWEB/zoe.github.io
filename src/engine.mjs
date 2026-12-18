@@ -1,0 +1,147 @@
+// 纯逻辑引擎：星级、积分、称号、复习调度、定级跳关、宝箱分配。
+// 不依赖 DOM，可在 node 里单测。
+
+export const PASS_ACCURACY = 0.6; // 达到 60% 才算通关解锁
+export const TITLES = [
+  { min: 0, name: "见习侦探" },
+  { min: 500, name: "动物小侦探" },
+  { min: 1500, name: "森林侦探" },
+  { min: 3000, name: "海洋侦探" },
+  { min: 5000, name: "王牌侦探" },
+];
+
+export function titleFor(points) {
+  let current = TITLES[0].name;
+  for (const t of TITLES) if (points >= t.min) current = t.name;
+  return current;
+}
+
+// accuracy: 0..1。未达通关线返回 0 星。
+export function starsFor(accuracy) {
+  if (accuracy < PASS_ACCURACY) return 0;
+  if (accuracy >= 0.95) return 3;
+  if (accuracy >= 0.85) return 2;
+  return 1;
+}
+
+// 一道题的积分：复习题 +3，新题 +2；用提示减半（向下取整，至少 1）。
+export function questionPoints({ isReview = false, usedHint = false } = {}) {
+  const base = isReview ? 3 : 2;
+  return usedHint ? Math.max(1, Math.floor(base / 2)) : base;
+}
+
+// 连对奖励：连对到 5 额外 +5，到 10 额外 +10（每关内各触发一次由调用方控制）。
+export function streakBonus(streak) {
+  if (streak === 5) return 5;
+  if (streak === 10) return 10;
+  return 0;
+}
+
+// 通关积分：首次通关 +20，三星再 +10；已三星的关重复刷不给通关分。
+export function completionPoints({ firstPass, stars, previousStars }) {
+  if (previousStars >= 3) return 0;
+  let pts = 0;
+  if (firstPass) pts += 20;
+  if (stars >= 3 && previousStars < 3) pts += 10;
+  return pts;
+}
+
+export const POINTS = {
+  dailyTask: 30,
+  weeklyStreak: 50,
+  habitatSet: 100,
+  shinyCard: 50,
+};
+
+// 复习调度：错题阶段 0->1天, 1->3天, 2->7天；连续答对2次移出。
+export const REVIEW_INTERVALS_DAYS = [1, 3, 7];
+
+export function nextReview(entry, correct, now = Date.now()) {
+  if (correct) {
+    const streak = (entry.streak || 0) + 1;
+    if (streak >= 2) return null; // 移出错题本
+    const stage = Math.min((entry.stage || 0) + 1, REVIEW_INTERVALS_DAYS.length - 1);
+    return { ...entry, streak, stage, due: now + REVIEW_INTERVALS_DAYS[stage] * 86400000 };
+  }
+  return { ...entry, streak: 0, stage: 0, due: now + REVIEW_INTERVALS_DAYS[0] * 86400000 };
+}
+
+export function newWrongEntry(question, nodeId, now = Date.now()) {
+  return {
+    key: `${nodeId}::${question.prompt}`,
+    nodeId,
+    question: {
+      prompt: question.prompt,
+      options: [...question.options],
+      answer: question.answer,
+      explain: question.explain,
+      hint: question.hint || "",
+      speak: question.speak || "",
+    },
+    streak: 0,
+    stage: 0,
+    due: now + REVIEW_INTERVALS_DAYS[0] * 86400000,
+    addedAt: now,
+  };
+}
+
+// 定级挑战：最多往前跳三关，正确率 >=90% 通过。
+export const PLACEMENT_MAX_SKIP = 3;
+export const PLACEMENT_PASS = 0.9;
+
+export function placementPassed(correct, total) {
+  return total > 0 && correct / total >= PLACEMENT_PASS;
+}
+
+// 给 14 条路线分配宝箱关：总数恰好 cardCount，均匀分布在各路线里程碑位置。
+// routes: [{ key, nodes: [...] }]，返回 Map(nodeId -> cardIndex)
+export function assignChests(routes, cardCount) {
+  const totalNodes = routes.reduce((sum, r) => sum + r.nodes.length, 0);
+  // 每条路线宝箱数按节点数比例分配，最大余数法凑满 cardCount
+  const quotas = routes.map((r) => {
+    const exact = (r.nodes.length / totalNodes) * cardCount;
+    return { route: r, base: Math.floor(exact), frac: exact - Math.floor(exact) };
+  });
+  let assigned = quotas.reduce((s, q) => s + q.base, 0);
+  const byFrac = [...quotas].sort((a, b) => b.frac - a.frac);
+  for (let i = 0; assigned < cardCount; i = (i + 1) % byFrac.length) {
+    byFrac[i].base += 1;
+    assigned += 1;
+  }
+  const result = new Map();
+  let cardIndex = 0;
+  // 按年级/科目顺序轮流发卡，让早期宝箱先拿到普通卡、后期稀有/闪卡由卡序决定
+  const chestNodeIds = [];
+  for (const { route, base } of quotas) {
+    const n = route.nodes.length;
+    for (let k = 0; k < base; k += 1) {
+      // 均匀取点：把路线切成 base 段，每段末尾附近一个宝箱
+      const pos = Math.min(n - 1, Math.floor(((k + 1) * n) / base) - 1);
+      chestNodeIds.push(route.nodes[pos].id);
+    }
+  }
+  for (const id of chestNodeIds) {
+    if (!result.has(id) && cardIndex < cardCount) {
+      result.set(id, cardIndex);
+      cardIndex += 1;
+    }
+  }
+  return result;
+}
+
+// 连续天数：给定上次学习日期字符串(YYYY-MM-DD)与今天，返回新连续天数。
+export function nextStreakDays(lastDate, today, current) {
+  if (lastDate === today) return Math.max(current, 1);
+  const yesterday = new Date(`${today}T12:00:00`);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yStr = todayStr(yesterday);
+  if (lastDate === yStr) return current + 1;
+  return 1; // 断签不清零积分，连续天数重新计
+}
+
+export function todayStr(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

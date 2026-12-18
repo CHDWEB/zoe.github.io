@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import {
+  starsFor, questionPoints, streakBonus, completionPoints, titleFor,
+  nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
+} from "../src/engine.mjs";
+
+// 星级
+assert.equal(starsFor(1), 3);
+assert.equal(starsFor(0.95), 3);
+assert.equal(starsFor(0.9), 2);
+assert.equal(starsFor(0.85), 2);
+assert.equal(starsFor(0.7), 1);
+assert.equal(starsFor(0.6), 1);
+assert.equal(starsFor(0.59), 0);
+assert.equal(starsFor(0), 0);
+
+// 积分
+assert.equal(questionPoints({}), 2);
+assert.equal(questionPoints({ isReview: true }), 3);
+assert.equal(questionPoints({ usedHint: true }), 1);
+assert.equal(questionPoints({ isReview: true, usedHint: true }), 1);
+assert.equal(streakBonus(5), 5);
+assert.equal(streakBonus(10), 10);
+assert.equal(streakBonus(4), 0);
+assert.equal(completionPoints({ firstPass: true, stars: 3, previousStars: 0 }), 30);
+assert.equal(completionPoints({ firstPass: true, stars: 1, previousStars: 0 }), 20);
+assert.equal(completionPoints({ firstPass: false, stars: 3, previousStars: 2 }), 10);
+assert.equal(completionPoints({ firstPass: false, stars: 3, previousStars: 3 }), 0);
+assert.equal(completionPoints({ firstPass: false, stars: 2, previousStars: 1 }), 0);
+
+// 称号
+assert.equal(titleFor(0), "见习侦探");
+assert.equal(titleFor(499), "见习侦探");
+assert.equal(titleFor(500), "动物小侦探");
+assert.equal(titleFor(1500), "森林侦探");
+assert.equal(titleFor(3000), "海洋侦探");
+assert.equal(titleFor(5000), "王牌侦探");
+
+// 错题复习调度 1/3/7 天，连续答对2次移出
+const now = Date.UTC(2026, 11, 18, 12);
+const entry = newWrongEntry(
+  { prompt: "1+1=?", options: ["2", "3"], answer: "2", explain: "1+1=2" },
+  "g1-math-01", now,
+);
+assert.equal(entry.due - now, 86400000);
+const after1 = nextReview(entry, true, now);
+assert.equal(after1.streak, 1);
+assert.equal(after1.due - now, 3 * 86400000);
+assert.equal(nextReview(after1, true, now), null);
+const afterWrong = nextReview(after1, false, now);
+assert.equal(afterWrong.streak, 0);
+assert.equal(afterWrong.due - now, 86400000);
+
+// 定级挑战 90%
+assert.equal(placementPassed(9, 10), true);
+assert.equal(placementPassed(10, 10), true);
+assert.equal(placementPassed(8, 10), false);
+
+// 宝箱分配：14 条路线共 48 个宝箱，节点不重复
+const lens = [32, 36, 28, 32, 20, 24, 12, 16, 10, 14, 14, 16, 12, 16];
+const routes = lens.map((len, r) => ({
+  key: `route-${r}`,
+  nodes: Array.from({ length: len }, (_, i) => ({ id: `r${r}-n${i}` })),
+}));
+const chests = assignChests(routes, 48);
+assert.equal(chests.size, 48);
+assert.equal(new Set(chests.values()).size, 48);
+for (const route of routes) {
+  const count = route.nodes.filter((n) => chests.has(n.id)).length;
+  assert.ok(count >= 2, `${route.key} 应至少有 2 个宝箱关，实际 ${count}`);
+}
+
+// 连续天数
+assert.equal(nextStreakDays("2026-12-18", "2026-12-18", 3), 3);
+assert.equal(nextStreakDays("2026-12-17", "2026-12-18", 3), 4);
+assert.equal(nextStreakDays("2026-12-10", "2026-12-18", 3), 1);
+assert.equal(nextStreakDays("", "2026-12-18", 0), 1);
+
+console.log("engine tests ok");

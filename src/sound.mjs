@@ -24,6 +24,29 @@ const PATTERNS = {
     { frequency: 659, duration: 0.08, gain: 0.05, delay: 0.16 },
     { frequency: 1047, duration: 0.16, gain: 0.045, delay: 0.25 },
   ],
+  pop: [{ frequency: 420, duration: 0.09, gain: 0.035, type: "square" }],
+  sparkle: [
+    { frequency: 880, duration: 0.16, gain: 0.04 },
+    { frequency: 1175, duration: 0.16, gain: 0.04, delay: 0.07 },
+    { frequency: 1568, duration: 0.16, gain: 0.04, delay: 0.14 },
+    { frequency: 2093, duration: 0.2, gain: 0.035, delay: 0.21 },
+  ],
+  fanfare: [
+    { frequency: 523, duration: 0.3, gain: 0.06, type: "triangle" },
+    { frequency: 659, duration: 0.3, gain: 0.06, delay: 0.11, type: "triangle" },
+    { frequency: 784, duration: 0.3, gain: 0.06, delay: 0.22, type: "triangle" },
+    { frequency: 1047, duration: 0.42, gain: 0.065, delay: 0.33, type: "triangle" },
+    { frequency: 1319, duration: 0.5, gain: 0.055, delay: 0.46, type: "triangle" },
+  ],
+  chest: [
+    { frequency: 392, duration: 0.14, gain: 0.05, type: "triangle" },
+    { frequency: 523, duration: 0.14, gain: 0.05, delay: 0.12, type: "triangle" },
+    { frequency: 659, duration: 0.22, gain: 0.055, delay: 0.24, type: "triangle" },
+  ],
+  unlock: [
+    { frequency: 587, duration: 0.12, gain: 0.05 },
+    { frequency: 880, duration: 0.2, gain: 0.05, delay: 0.1 },
+  ],
 };
 
 function getAudioContextClass() {

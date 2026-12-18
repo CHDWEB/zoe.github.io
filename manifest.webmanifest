@@ -3,14 +3,15 @@
   "short_name": "Zoe学习",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#fffef8",
-  "theme_color": "#2f7d6b",
-  "description": "面向小朋友的数学、英语和语文学习小游戏入口。",
+  "background_color": "#0b3d5c",
+  "theme_color": "#0b6b8a",
+  "description": "一、二年级语文数学英语生物地理逻辑浅奥闯关，收集动物卡。",
   "icons": [
     {
       "src": "./assets/rocket.svg",
       "sizes": "any",
       "type": "image/svg+xml"
     }
-  ]
+  ],
+  "orientation": "landscape"
 }
