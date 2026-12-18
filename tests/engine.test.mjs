@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   starsFor, questionPoints, streakBonus, completionPoints, titleFor,
   nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
+  dailyCardReward, chestCardFor, nextUnownedCard,
 } from "../src/engine.mjs";
 
 // 星级
@@ -75,5 +76,25 @@ assert.equal(nextStreakDays("2026-12-18", "2026-12-18", 3), 3);
 assert.equal(nextStreakDays("2026-12-17", "2026-12-18", 3), 4);
 assert.equal(nextStreakDays("2026-12-10", "2026-12-18", 3), 1);
 assert.equal(nextStreakDays("", "2026-12-18", 0), 1);
+
+// 今日任务爆卡：三项完成未领卡 -> 爆下一张；已领/未完成 -> none；集齐 -> 积分
+const fakeCards = [{ id: "c1" }, { id: "c2" }, { id: "c3" }];
+const doneDaily = { newDone: true, reviewDone: true, freeDone: true, rewarded: true, cardClaimed: false };
+assert.deepEqual(dailyCardReward(doneDaily, fakeCards, new Set(["c1"])),
+  { action: "card", cardId: "c2" });
+// 补发：rewarded 已 true 但 cardClaimed 未标记，照样能领
+assert.equal(dailyCardReward({ ...doneDaily, cardClaimed: undefined }, fakeCards, new Set()).action, "card");
+assert.deepEqual(dailyCardReward({ ...doneDaily, cardClaimed: true }, fakeCards, new Set()),
+  { action: "none" });
+assert.deepEqual(dailyCardReward({ ...doneDaily, freeDone: false }, fakeCards, new Set()),
+  { action: "none" });
+assert.deepEqual(dailyCardReward(doneDaily, fakeCards, new Set(["c1", "c2", "c3"])),
+  { action: "points", points: 50 });
+
+// 宝箱发卡：原卡在 -> 原卡；原卡被今日任务拿走 -> 下一张；全集齐 -> null
+assert.equal(chestCardFor("c2", fakeCards, new Set(["c1"])), "c2");
+assert.equal(chestCardFor("c1", fakeCards, new Set(["c1"])), "c2");
+assert.equal(chestCardFor("c1", fakeCards, new Set(["c1", "c2", "c3"])), null);
+assert.equal(nextUnownedCard(fakeCards, new Set(["c1", "c2", "c3"])), null);
 
 console.log("engine tests ok");

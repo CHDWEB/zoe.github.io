@@ -1,10 +1,8 @@
-const CACHE_NAME = "zoe-learning-v2";
+const CACHE_NAME = "zoe-learning-v3";
 const ASSETS = [
   "./",
   "./index.html",
-  "./legacy.html",
   "./styles.css",
-  "./legacy.css",
   "./src/main.mjs",
   "./src/engine.mjs",
   "./src/content/index.mjs",
@@ -15,10 +13,8 @@ const ASSETS = [
   "./src/content/science.mjs",
   "./src/content/logic.mjs",
   "./src/content/cards.mjs",
-  "./src/app.mjs",
-  "./src/logic.mjs",
-  "./src/english.mjs",
-  "./src/chinese.mjs",
+  "./src/content/char-data.mjs",
+  "./src/content/word-data.mjs",
   "./src/sudoku.mjs",
   "./src/sudokuPuzzles.mjs",
   "./src/sound.mjs",

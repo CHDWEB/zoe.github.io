@@ -28,12 +28,26 @@ export const CARDS = [...ANIMAL_CARDS].sort(
 );
 export const CARD_BY_ID = new Map(CARDS.map((c) => [c.id, c]));
 
+// 学期划分：每个年级岛分上下两段，对应上下学期课程。
+// 值 = 该路线上学期节点数（顺序在前），其余为下学期。
+// 按人教版进度划分：如一年级语文上学期=拼音+一上生字，
+// 二年级数学上学期=100以内加减+表内乘法，下学期=除法/混合/万以内数等。
+export const SEMESTER_SPLIT = {
+  "g1-chinese": 12, "g1-math": 14, "g1-english": 10, "g1-bio": 6,
+  "g1-geo": 5, "g1-logic": 7, "g1-olympiad": 6,
+  "g2-chinese": 18, "g2-math": 16, "g2-english": 12, "g2-bio": 8,
+  "g2-geo": 7, "g2-logic": 8, "g2-olympiad": 8,
+};
+
 // 路线：年级 × 科目
 export const ROUTES = [];
 for (const grade of [1, 2]) {
   for (const subject of SUBJECTS) {
     const nodes = ALL.filter((n) => n.grade === grade && n.subject === subject.key);
-    ROUTES.push({ key: `g${grade}-${subject.key}`, grade, subject: subject.key, nodes });
+    const key = `g${grade}-${subject.key}`;
+    const split = SEMESTER_SPLIT[key];
+    nodes.forEach((node, i) => { node.semester = i < split ? "up" : "down"; });
+    ROUTES.push({ key, grade, subject: subject.key, nodes, semesterSplit: split });
   }
 }
 

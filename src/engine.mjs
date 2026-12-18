@@ -48,10 +48,34 @@ export function completionPoints({ firstPass, stars, previousStars }) {
 
 export const POINTS = {
   dailyTask: 30,
+  dailyCardFull: 50, // 动物卡集齐后，今日任务改给额外积分
   weeklyStreak: 50,
   habitatSet: 100,
   shinyCard: 50,
 };
+
+// 下一张未获得的动物卡（按卡序），集齐返回 null。
+export function nextUnownedCard(cards, ownedIds) {
+  return cards.find((c) => !ownedIds.has(c.id)) || null;
+}
+
+// 今日任务爆卡判定：三项完成且今天还没领过卡才触发；
+// 有未获得卡 -> 爆卡，全集齐 -> 额外积分。
+export function dailyCardReward(daily, cards, ownedIds) {
+  if (!daily || daily.cardClaimed) return { action: "none" };
+  if (!(daily.newDone && daily.reviewDone && daily.freeDone)) return { action: "none" };
+  const card = nextUnownedCard(cards, ownedIds);
+  if (card) return { action: "card", cardId: card.id };
+  return { action: "points", points: POINTS.dailyCardFull };
+}
+
+// 宝箱关发卡：原卡未被拿走就发原卡；已被今日任务拿走则改发下一张未获得；
+// 全集齐返回 null（调用方改给积分）。同一宝箱只发一次由调用方记账。
+export function chestCardFor(nodeCardId, cards, ownedIds) {
+  if (nodeCardId && !ownedIds.has(nodeCardId)) return nodeCardId;
+  const next = nextUnownedCard(cards, ownedIds);
+  return next ? next.id : null;
+}
 
 // 复习调度：错题阶段 0->1天, 1->3天, 2->7天；连续答对2次移出。
 export const REVIEW_INTERVALS_DAYS = [1, 3, 7];

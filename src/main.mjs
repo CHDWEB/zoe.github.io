@@ -2,8 +2,11 @@ import { SUBJECTS, ROUTES, NODES, NODE_BY_ID, CARDS, CARD_BY_ID, routeOf } from 
 import {
   titleFor, starsFor, questionPoints, streakBonus, completionPoints, POINTS,
   nextReview, newWrongEntry, placementPassed, PLACEMENT_MAX_SKIP,
-  nextStreakDays, todayStr,
+  nextStreakDays, todayStr, dailyCardReward, chestCardFor,
 } from "./engine.mjs";
+import {
+  createSudokuGame, listSudokuPuzzles, findConflicts, isSolved, cellKey,
+} from "./sudoku.mjs";
 import { createSoundController } from "./sound.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
@@ -27,9 +30,11 @@ function defaultState() {
     lastStudyDate: "",
     streakDays: 0,
     lastWeeklyBonus: "",
-    daily: { date: "", newDone: false, reviewDone: false, freeDone: false, rewarded: false },
+    daily: { date: "", newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false },
+    chestsClaimed: [],   // 已爆过卡的宝箱关 nodeId
+    sudoku: {},          // "6-1"/"9-81" -> { stars, bestSeconds }
     muted: false,
-    legacyMigrated: false,
+    migrated: false,
     habitatBonusGiven: [],
   };
 }
@@ -42,12 +47,12 @@ function loadState() {
     if (raw) return { ...defaultState(), ...JSON.parse(raw) };
   } catch { /* 忽略损坏存档 */ }
   const fresh = defaultState();
-  migrateLegacy(fresh);
+  migrateOldProgress(fresh);
   return fresh;
 }
 
-// 旧版三科进度折算成爪印币，不让旧进度无声消失。
-function migrateLegacy(s) {
+// 旧三科进度折算成爪印币（只读旧 localStorage 键，界面不再有旧版入口）。
+function migrateOldProgress(s) {
   try {
     let bonus = 0;
     const math = JSON.parse(localStorage.getItem("math-speed-kids-progress-v1") || "{}");
@@ -59,8 +64,8 @@ function migrateLegacy(s) {
       + (chi.sentenceLevelIndex || 0) + (chi.radicalLevelIndex || 0)) * 5;
     if (bonus > 0) {
       s.points += Math.min(bonus, 500);
-      s.legacyMigrated = true;
-      s.legacyBonus = Math.min(bonus, 500);
+      s.migrated = true;
+      s.migrateBonus = Math.min(bonus, 500);
     }
   } catch { /* 无旧存档 */ }
 }
@@ -103,7 +108,7 @@ function ownedCards() {
 function ensureDaily() {
   const today = todayStr();
   if (state.daily.date !== today) {
-    state.daily = { date: today, newDone: false, reviewDone: false, freeDone: false, rewarded: false };
+    state.daily = { date: today, newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false };
     state.todaySeconds = 0;
   }
   if (dueWrong().length === 0 && unlitCards().length === 0) state.daily.reviewDone = true;
@@ -143,6 +148,8 @@ function touchStudyDay() {
     }
   }
 }
+let pendingDailyCard = false; // 今日任务刚完成，结算页提示领卡
+function ownedCardIds() { return new Set(Object.keys(state.cards)); }
 function checkDailyReward() {
   ensureDaily();
   const d = state.daily;
@@ -150,8 +157,31 @@ function checkDailyReward() {
     d.rewarded = true;
     addPoints(POINTS.dailyTask, "今日任务完成");
     sound.play("level");
+    if (dailyCardReward(d, CARDS, ownedCardIds()).action !== "none") pendingDailyCard = true;
   }
   save();
+}
+// 今日任务动物卡：完成三项后爆一张卡；已完成但没领的（补发）也能领。
+function claimDailyCard() {
+  ensureDaily();
+  const reward = dailyCardReward(state.daily, CARDS, ownedCardIds());
+  if (reward.action === "card") {
+    pendingDailyCard = false;
+    openCardBurst(reward.cardId, {
+      source: "daily",
+      onObtained: () => { state.daily.cardClaimed = true; },
+      onClose: () => renderHome(),
+    });
+  } else if (reward.action === "points") {
+    state.daily.cardClaimed = true;
+    pendingDailyCard = false;
+    addPoints(reward.points, "动物卡已集齐，今日任务额外奖励");
+    sound.play("fanfare");
+    save();
+    renderHome();
+  } else {
+    toast("完成今日任务三项，就能爆一张动物卡哦 🎁");
+  }
 }
 function checkHabitatBonus() {
   const habitats = [...new Set(CARDS.map((c) => c.habitat))];
@@ -188,6 +218,7 @@ function renderHome() {
   const rec = recommendedNode();
   const due = dueWrong().length + unlitCards().length;
   const d = state.daily;
+  const dailyRewardNow = dailyCardReward(d, CARDS, ownedCardIds());
   const sparkles = Array.from({ length: 24 }, () => {
     const left = (Math.random() * 96).toFixed(1);
     const top = (Math.random() * 90).toFixed(1);
@@ -220,8 +251,12 @@ function renderHome() {
         <li class="${d.reviewDone ? "done" : ""}">复习错题${due > 0 ? `（${due} 道到期）` : ""}</li>
         <li class="${d.freeDone ? "done" : ""}">自选一关</li>
       </ul>
-      <p style="margin:8px 0">完成奖励 🐾 +${POINTS.dailyTask}${d.rewarded ? "（已领取 ✅）" : ""}</p>
-      <button type="button" class="primary-btn" data-action="daily-start">开始探险</button>
+      <p style="margin:8px 0">完成奖励 🐾 +${POINTS.dailyTask} 和一张动物卡 🎁${d.rewarded ? "（积分已领取 ✅）" : ""}</p>
+      ${dailyRewardNow.action === "card"
+        ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 领取今日动物卡</button>`
+        : dailyRewardNow.action === "points"
+          ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 领取额外 🐾 +${dailyRewardNow.points}</button>`
+          : `<button type="button" class="primary-btn" data-action="daily-start">开始探险</button>`}
     </aside>
     <div class="map-corner">
       <button type="button" class="corner-btn" data-action="open-album">🃏 动物图鉴</button>
@@ -231,10 +266,10 @@ function renderHome() {
     <button type="button" class="parent-entry" data-action="parent-hint">家长入口（长按）</button>
   </section>`;
   bindParentLongPress();
-  if (state.legacyBonus && !state.legacyToastShown) {
-    state.legacyToastShown = true;
+  if (state.migrateBonus && !state.migrateToastShown) {
+    state.migrateToastShown = true;
     save();
-    setTimeout(() => toast(`旧版进度已折算成 ${state.legacyBonus} 爪印币 🐾`, 3600), 500);
+    setTimeout(() => toast(`之前的进度已折算成 ${state.migrateBonus} 爪印币 🐾`, 3600), 500);
   }
 }
 
@@ -265,12 +300,17 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
   const subject = SUBJECTS.find((s) => s.key === subjectKey);
   const cur = currentNode(route);
   const rowH = 118;
-  const height = Math.max(460, route.nodes.length * rowH + 90);
+  const split = route.semesterSplit;
+  const dividerH = 84; // 下学期分隔带高度
+  const height = Math.max(460, route.nodes.length * rowH + 90 + dividerH);
   const points = route.nodes.map((node, i) => {
     const x = 50 + Math.sin(i * 0.85) * 30; // 蜿蜒 S 形
-    const y = 70 + i * rowH;
+    const y = 96 + i * rowH + (i >= split ? dividerH : 0);
     return { node, x, y };
   });
+  const upDone = route.nodes.slice(0, split).filter((n) => state.stars[n.id]).length;
+  const downDone = route.nodes.slice(split).filter((n) => state.stars[n.id]).length;
+  const downLabel = grade === 2 ? "下学期（预习）" : "下学期";
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
   const doneCount = route.nodes.filter((n) => state.stars[n.id]).length;
   app.innerHTML = `
@@ -279,6 +319,8 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
       <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
       <h1>${grade === 1 ? "🌱 一年级岛" : "🚀 二年级岛"} · ${subject.icon} ${subject.name}</h1>
       <span class="pill">已通关 ${doneCount}/${route.nodes.length}</span>
+      <span class="pill">🌸 上学期 ${upDone}/${split}</span>
+      <span class="pill">🍂 ${downLabel} ${downDone}/${route.nodes.length - split}</span>
       <span class="pill">⭐ ${totalStars()}</span>
       <span class="pill">🐾 ${state.points}</span>
     </div>
@@ -293,12 +335,14 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
       <div style="flex:1">
         <div class="route-tools">
           ${cur ? `<button type="button" class="ghost-btn" data-action="placement" data-node="${cur.id}">⚡ 定级挑战（最多跳三关）</button>` : ""}
-          <span class="hint-text">🎁 是宝箱关，通关能爆动物卡；灰色关卡要先通关前一关。</span>
+          <span class="hint-text">岛上分上下两段：上段是上学期课程，下段是${downLabel}课程，顺序连着解锁。🎁 是宝箱关，通关能爆动物卡。</span>
         </div>
         <div class="route-path" style="height:${height}px">
           <svg viewBox="0 0 100 ${height}" preserveAspectRatio="none" aria-hidden="true">
             <path d="${pathD}" fill="none" stroke="#b7d8a8" stroke-width="2.2" stroke-dasharray="1.6 1.4" stroke-linecap="round" vector-effect="non-scaling-stroke" style="stroke-width:7px"/>
           </svg>
+          <div class="semester-banner up" style="top:14px">🌸 上学期 · 共 ${split} 关</div>
+          <div class="semester-banner down" style="top:${96 + split * rowH - 52}px">🍂 ${downLabel} · 共 ${route.nodes.length - split} 关</div>
           ${points.map(({ node, x, y }) => {
             const stars = state.stars[node.id] || 0;
             const unlocked = nodeUnlocked(node);
@@ -583,8 +627,23 @@ function finishSession() {
     sound.play("wrong");
   }
   checkDailyReward();
+  let chestCardId = null;
+  let chestPoints = 0;
+  if (stars > 0 && node.chest && !state.chestsClaimed.includes(node.id)) {
+    const original = node.cardId ? state.cards[node.cardId] : null;
+    // 原卡已被今日任务拿走 -> 改发下一张；原卡是宝箱爆的（或旧存档无来源）-> 已领过
+    if (!original || original.source === "daily") {
+      chestCardId = chestCardFor(node.cardId, CARDS, ownedCardIds());
+      if (!chestCardId) {
+        chestPoints = POINTS.dailyCardFull;
+        state.points += chestPoints;
+        session.pointsEarned += chestPoints;
+        state.chestsClaimed.push(node.id);
+      }
+    }
+  }
   save();
-  const needCard = stars > 0 && node.chest && node.cardId && !state.cards[node.cardId];
+  const needCard = Boolean(chestCardId);
   const finished = session;
   session = null;
   renderResult({
@@ -593,18 +652,20 @@ function finishSession() {
     lines: [
       `答对 ${finished.correct}/${total} 题（${Math.round(accuracy * 100)}%），获得 🐾 ${finished.pointsEarned} 分`,
       stars > 0
-        ? (needCard ? "宝箱打开啦，有一张神秘动物卡等你！" : "下一关已经解锁，去看看吧。")
+        ? (needCard ? "宝箱打开啦，有一张神秘动物卡等你！"
+          : chestPoints ? `动物卡已集齐，宝箱改给 🐾 +${chestPoints} 分！` : "下一关已经解锁，去看看吧。")
         : "答对 60% 就能通关，看看讲解再挑战一次吧。",
       state.todaySeconds >= 20 * 60 ? "今天已经学了 20 分钟啦，休息一下眼睛吧 👀" : "",
     ].filter(Boolean),
     backToRoute: true,
     grade: node.grade, subject: node.subject,
-    cardId: needCard ? node.cardId : null,
+    cardId: chestCardId,
+    chestNodeId: needCard ? node.id : null,
     retryNodeId: stars === 0 ? node.id : null,
   });
 }
 
-function renderResult({ stars, title, lines, backToRoute, grade, subject, cardId, retryNodeId }) {
+function renderResult({ stars, title, lines, backToRoute, grade, subject, cardId, chestNodeId, retryNodeId }) {
   const starStr = stars > 0 ? "⭐".repeat(stars) + "☆".repeat(3 - stars) : "💪";
   app.innerHTML = `
   <section class="page">
@@ -614,7 +675,8 @@ function renderResult({ stars, title, lines, backToRoute, grade, subject, cardId
       ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
       <p>现在有 ⭐ ${totalStars()} · 🐾 ${state.points}（${esc(titleFor(state.points))}）· 🃏 ${ownedCards()}/${CARDS.length}</p>
       <div class="result-actions">
-        ${cardId ? `<button type="button" class="primary-btn" data-action="open-card" data-card="${cardId}">🎁 打开神秘卡</button>` : ""}
+        ${cardId ? `<button type="button" class="primary-btn" data-action="open-card" data-card="${cardId}" data-chest-node="${chestNodeId || ""}">🎁 打开神秘卡</button>` : ""}
+        ${pendingDailyCard ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 今日任务动物卡</button>` : ""}
         ${retryNodeId ? `<button type="button" class="primary-btn" data-action="start-node" data-node="${retryNodeId}">再试一次</button>` : ""}
         ${backToRoute
           ? `<button type="button" class="${cardId ? "ghost-btn" : "primary-btn"}" data-action="back-route" data-grade="${grade ?? viewGrade}" data-subject="${subject ?? viewSubject}">回到路线</button>`
@@ -637,7 +699,7 @@ function cardFrontHtml(card) {
     <span class="rarity-tag ${card.rarity}">${RARITY_NAME[card.rarity]} · ${esc(card.habitat)}</span>`;
 }
 
-function openCardBurst(cardId) {
+function openCardBurst(cardId, opts = {}) {
   const card = CARD_BY_ID.get(cardId);
   if (!card) return;
   sound.play("chest");
@@ -658,7 +720,8 @@ function openCardBurst(cardId) {
     <button type="button" class="primary-btn" id="card-close" style="display:none">收下卡片 🃏</button>
   </div>`;
   const finish = (lit) => {
-    state.cards[card.id] = { obtainedAt: todayStr(), lit };
+    state.cards[card.id] = { obtainedAt: todayStr(), lit, source: opts.source || "chest" };
+    if (opts.onObtained) opts.onObtained();
     if (card.rarity === "shiny") addPoints(POINTS.shinyCard, "获得闪卡");
     checkHabitatBonus();
     save();
@@ -668,7 +731,8 @@ function openCardBurst(cardId) {
     closeBtn.onclick = () => {
       overlayRoot.innerHTML = "";
       sound.play("tap");
-      renderRoute(viewGrade, viewSubject);
+      if (opts.onClose) opts.onClose();
+      else renderRoute(viewGrade, viewSubject);
     };
   };
   const reveal = (lit) => {
@@ -701,6 +765,211 @@ function openCardBurst(cardId) {
       }
     });
   });
+}
+
+
+/* ================= 数独（新版式，六宫格 36 关 + 九宫格 81 关） ================= */
+
+const SUDOKU_DIFF = { simple: "简单", normal: "普通", challenge: "挑战" };
+let sudokuSize = 6;
+let sudoku = null; // 当前局
+let sudokuTimer = null;
+
+function stopSudokuTimer() {
+  if (sudokuTimer) { clearInterval(sudokuTimer); sudokuTimer = null; }
+}
+function fmtTime(sec) {
+  return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+function sudokuRecord(size, level) {
+  return state.sudoku[`${size}-${level}`] || null;
+}
+
+function renderSudokuHome(size = sudokuSize) {
+  stopSudokuTimer();
+  sudoku = null;
+  sudokuSize = size;
+  const puzzles = listSudokuPuzzles(size);
+  const done = puzzles.filter((pz) => sudokuRecord(size, pz.level)).length;
+  app.innerHTML = `
+  <section class="page sudoku-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
+      <h1>🧩 数独探险</h1>
+      <span class="pill">已完成 ${done}/${puzzles.length}</span>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="sudoku-tabs">
+      <button type="button" class="sudoku-tab ${size === 6 ? "on" : ""}" data-action="sudoku-tab" data-size="6">
+        🌱 六宫格入门 · 36 关</button>
+      <button type="button" class="sudoku-tab ${size === 9 ? "on" : ""}" data-action="sudoku-tab" data-size="9">
+        🚀 九宫格挑战 · 81 关</button>
+    </div>
+    <p class="sudoku-rule">每行、每列、每个${size === 6 ? " 2×3 " : " 3×3 "}小宫格里，数字 1–${size} 都只能出现一次。完成一关有爪印币和星星哦！</p>
+    <div class="sudoku-levels">
+      ${puzzles.map((pz) => {
+        const rec = sudokuRecord(size, pz.level);
+        return `
+        <button type="button" class="sudoku-level ${pz.difficulty} ${rec ? "done" : ""}"
+          data-action="sudoku-start" data-size="${size}" data-level="${pz.level}">
+          <span class="lv">${pz.level}</span>
+          <span class="diff">${SUDOKU_DIFF[pz.difficulty]}</span>
+          <span class="rec">${rec ? `${"⭐".repeat(rec.stars)} ${fmtTime(rec.bestSeconds)}` : ""}</span>
+        </button>`;
+      }).join("")}
+    </div>
+  </section>`;
+}
+
+function startSudoku(size, level) {
+  const game = createSudokuGame({ size, level });
+  sudoku = {
+    size, level, game,
+    entries: game.entries.map((row) => [...row]),
+    notes: Array.from({ length: size }, () => Array.from({ length: size }, () => new Set())),
+    selected: null, noteMode: false,
+    hintsLeft: game.difficulty === "simple" ? 3 : game.difficulty === "normal" ? 2 : 1,
+    hintsUsed: 0, mistakes: 0,
+    startedAt: Date.now(), elapsed: 0, finished: false,
+  };
+  sound.play("tap");
+  renderSudokuPlay();
+  stopSudokuTimer();
+  sudokuTimer = setInterval(() => {
+    if (!sudoku || sudoku.finished) return;
+    sudoku.elapsed = Math.floor((Date.now() - sudoku.startedAt) / 1000);
+    const el = document.querySelector("#sudoku-clock");
+    if (el) el.textContent = `⏱️ ${fmtTime(sudoku.elapsed)}`;
+  }, 500);
+}
+
+function renderSudokuPlay() {
+  const { size, level, game } = sudoku;
+  const conflicts = findConflicts(sudoku.entries, game.givens, { size });
+  const sel = sudoku.selected;
+  const boxRows = size === 6 ? 2 : 3;
+  const cells = [];
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      const v = sudoku.entries[r][c];
+      const given = game.givens.has(cellKey(r, c));
+      const sameUnit = sel && (sel.r === r || sel.c === c
+        || (Math.floor(sel.r / boxRows) === Math.floor(r / boxRows)
+          && Math.floor(sel.c / 3) === Math.floor(c / 3)));
+      const notes = [...sudoku.notes[r][c]].sort();
+      cells.push(`
+      <button type="button" data-action="sudoku-cell" data-r="${r}" data-c="${c}"
+        class="sudoku-cell ${given ? "given" : "entry"} ${sel && sel.r === r && sel.c === c ? "selected" : ""}
+          ${sameUnit ? "same-unit" : ""} ${conflicts.has(cellKey(r, c)) ? "conflict" : ""}
+          ${c % 3 === 2 && c !== size - 1 ? "box-right" : ""} ${r % boxRows === boxRows - 1 && r !== size - 1 ? "box-bottom" : ""}"
+        aria-label="第${r + 1}行第${c + 1}列">
+        ${v ? v : notes.length ? `<span class="notes">${notes.join(" ")}</span>` : ""}
+      </button>`);
+    }
+  }
+  const remaining = (n) => size - sudoku.entries.flat().filter((v) => v === n).length;
+  app.innerHTML = `
+  <section class="page sudoku-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="sudoku-home">← 选关</button>
+      <h1>🧩 ${size === 6 ? "六宫格" : "九宫格"} · 第 ${level} 关</h1>
+      <span class="pill">${SUDOKU_DIFF[game.difficulty]}</span>
+      <span class="pill" id="sudoku-clock">⏱️ ${fmtTime(sudoku.elapsed)}</span>
+      <span class="pill">💡 提示剩 ${sudoku.hintsLeft}</span>
+    </div>
+    <div class="sudoku-layout">
+      <div class="sudoku-board size-${size}" style="--n:${size}">${cells.join("")}</div>
+      <div class="sudoku-side">
+        <p class="sudoku-tip" id="sudoku-tip">${sel ? "选一个数字填进去吧！" : "先点一个空格，再选数字。"}</p>
+        <div class="sudoku-pad">
+          ${Array.from({ length: size }, (_, i) => i + 1).map((n) => `
+            <button type="button" class="sudoku-num" data-action="sudoku-num" data-num="${n}"
+              ${remaining(n) <= 0 ? "disabled" : ""}>${n}<small>${remaining(n) > 0 ? `剩${remaining(n)}` : "✓"}</small></button>`).join("")}
+        </div>
+        <div class="sudoku-tools">
+          <button type="button" class="ghost-btn ${sudoku.noteMode ? "on" : ""}" data-action="sudoku-note">✏️ 候选数${sudoku.noteMode ? "开" : "关"}</button>
+          <button type="button" class="ghost-btn" data-action="sudoku-erase">⌫ 擦掉</button>
+          <button type="button" class="ghost-btn" data-action="sudoku-hint" ${sudoku.hintsLeft <= 0 ? "disabled" : ""}>💡 提示</button>
+          <button type="button" class="ghost-btn" data-action="sudoku-clear">🧹 清空重玩</button>
+        </div>
+        <p class="sudoku-rule">红色格子是冲突：同一行/列/宫里数字重复了。</p>
+      </div>
+    </div>
+  </section>`;
+}
+
+function sudokuTip(msg) {
+  const el = document.querySelector("#sudoku-tip");
+  if (el) el.textContent = msg;
+}
+
+function sudokuSetValue(n) {
+  if (!sudoku || sudoku.finished || !sudoku.selected) { toast("先点一个空格哦"); return; }
+  const { r, c } = sudoku.selected;
+  if (sudoku.game.givens.has(cellKey(r, c))) { toast("这个数字是题目给的，不能改哦"); return; }
+  if (sudoku.noteMode && n !== 0) {
+    const set = sudoku.notes[r][c];
+    if (set.has(n)) set.delete(n); else set.add(n);
+    sound.play("tap");
+    renderSudokuPlay();
+    return;
+  }
+  sudoku.entries[r][c] = n;
+  sudoku.notes[r][c].clear();
+  if (n !== 0 && n !== sudoku.game.solution[r][c]) {
+    sudoku.mistakes += 1;
+    sound.play("wrong");
+  } else if (n !== 0) {
+    sound.play("correct");
+  } else {
+    sound.play("tap");
+  }
+  renderSudokuPlay();
+  if (isSolved(sudoku.entries, sudoku.game.solution, sudoku.game.givens, { size: sudoku.size })) {
+    finishSudoku();
+  } else if (n !== 0 && findConflicts(sudoku.entries, sudoku.game.givens, { size: sudoku.size }).size > 0) {
+    sudokuTip("有红色冲突格子，检查一下同一行/列/宫哦！");
+  }
+}
+
+function finishSudoku() {
+  sudoku.finished = true;
+  stopSudokuTimer();
+  sudoku.elapsed = Math.floor((Date.now() - sudoku.startedAt) / 1000);
+  const stars = sudoku.hintsUsed === 0 && sudoku.mistakes <= 2 ? 3
+    : sudoku.hintsUsed <= 1 && sudoku.mistakes <= 5 ? 2 : 1;
+  const key = `${sudoku.size}-${sudoku.level}`;
+  const prev = state.sudoku[key];
+  const first = !prev;
+  const pts = first ? (sudoku.size === 6 ? 15 : 30) + stars * 5 : 5;
+  state.points += pts;
+  state.sudoku[key] = {
+    stars: Math.max(prev?.stars || 0, stars),
+    bestSeconds: prev ? Math.min(prev.bestSeconds, sudoku.elapsed) : sudoku.elapsed,
+  };
+  touchStudyDay();
+  save();
+  sound.play("fanfare");
+  particles(window.innerWidth / 2, window.innerHeight * 0.35, 120);
+  const nextLevel = sudoku.level < (sudoku.size === 6 ? 36 : 81) ? sudoku.level + 1 : null;
+  overlayRoot.innerHTML = `
+  <div class="overlay" role="dialog" aria-label="数独完成">
+    <div class="card-quiz" style="min-width:420px">
+      <p style="font-size:44px">${"⭐".repeat(stars)}${"☆".repeat(3 - stars)}</p>
+      <p>${sudoku.size === 6 ? "六宫格" : "九宫格"}第 ${sudoku.level} 关完成！🎉</p>
+      <p style="font-weight:400;font-size:19px">用时 ${fmtTime(sudoku.elapsed)} · 提示 ${sudoku.hintsUsed} 次 · 获得 🐾 +${pts} 分</p>
+      <div class="opts" style="grid-template-columns:1fr 1fr">
+        ${nextLevel ? `<button type="button" id="sudoku-next">下一关 →</button>` : ""}
+        <button type="button" id="sudoku-back">回选关</button>
+      </div>
+    </div>
+  </div>`;
+  const nextBtn = document.querySelector("#sudoku-next");
+  if (nextBtn) nextBtn.onclick = () => { overlayRoot.innerHTML = ""; startSudoku(sudoku.size, nextLevel); };
+  document.querySelector("#sudoku-back").onclick = () => {
+    overlayRoot.innerHTML = "";
+    renderSudokuHome(sudoku.size);
+  };
 }
 
 /* ================= 图鉴 ================= */
@@ -811,8 +1080,7 @@ function renderParent() {
           </label>
           <button type="button" class="danger-btn" data-action="reset-progress">重置全部进度</button>
         </div>
-        <p style="margin-top:14px">旧版游戏（加减法/英语/语文/数独）保留在
-          <a href="./legacy.html">旧版入口</a>，数独也可以从地图直接进。</p>
+        <p style="margin-top:14px">数独（六宫格 36 关 + 九宫格 81 关）在地图右下角和逻辑路线里。</p>
       </div>
     </div>
   </section>`;
@@ -910,7 +1178,7 @@ app.addEventListener("click", (event) => {
   if (!el) return;
   const action = el.dataset.action;
   switch (action) {
-    case "go-home": sound.play("tap"); session = null; renderHome(); break;
+    case "go-home": sound.play("tap"); session = null; stopSudokuTimer(); renderHome(); break;
     case "open-grade": sound.play("tap"); renderRoute(Number(el.dataset.grade), viewSubject); break;
     case "locked-island":
       sound.play("wrong");
@@ -934,9 +1202,63 @@ app.addEventListener("click", (event) => {
     case "open-review": startReview(); break;
     case "open-album": sound.play("tap"); renderAlbum(); break;
     case "card-detail": showCardDetail(el.dataset.card); break;
-    case "open-card": openCardBurst(el.dataset.card); break;
+    case "open-card": {
+      const chestNodeId = el.dataset.chestNode;
+      openCardBurst(el.dataset.card, {
+        source: "chest",
+        onObtained: () => {
+          if (chestNodeId && !state.chestsClaimed.includes(chestNodeId)) {
+            state.chestsClaimed.push(chestNodeId);
+          }
+        },
+      });
+      break;
+    }
     case "back-route": renderRoute(Number(el.dataset.grade), el.dataset.subject); break;
-    case "open-sudoku": window.location.href = "./legacy.html#sudoku"; break;
+    case "open-sudoku": sound.play("tap"); renderSudokuHome(sudokuSize); break;
+    case "sudoku-tab": sound.play("tap"); renderSudokuHome(Number(el.dataset.size)); break;
+    case "sudoku-home": sound.play("tap"); renderSudokuHome(sudokuSize); break;
+    case "sudoku-start": startSudoku(Number(el.dataset.size), Number(el.dataset.level)); break;
+    case "sudoku-cell":
+      if (sudoku && !sudoku.finished) {
+        sudoku.selected = { r: Number(el.dataset.r), c: Number(el.dataset.c) };
+        sound.play("tap");
+        renderSudokuPlay();
+      }
+      break;
+    case "sudoku-num": sudokuSetValue(Number(el.dataset.num)); break;
+    case "sudoku-erase": sudokuSetValue(0); break;
+    case "sudoku-note":
+      if (sudoku) { sudoku.noteMode = !sudoku.noteMode; sound.play("tap"); renderSudokuPlay(); }
+      break;
+    case "sudoku-hint": {
+      if (!sudoku || sudoku.finished || sudoku.hintsLeft <= 0) break;
+      const { size, game } = sudoku;
+      const wrongCells = [];
+      for (let r = 0; r < size; r += 1) for (let c = 0; c < size; c += 1) {
+        if (!game.givens.has(cellKey(r, c)) && sudoku.entries[r][c] !== game.solution[r][c]) {
+          wrongCells.push({ r, c });
+        }
+      }
+      if (wrongCells.length === 0) break;
+      const target = (sudoku.selected
+        && wrongCells.some((w) => w.r === sudoku.selected.r && w.c === sudoku.selected.c))
+        ? sudoku.selected : wrongCells[0];
+      sudoku.entries[target.r][target.c] = game.solution[target.r][target.c];
+      sudoku.notes[target.r][target.c].clear();
+      sudoku.selected = target;
+      sudoku.hintsLeft -= 1;
+      sudoku.hintsUsed += 1;
+      sound.play("sparkle");
+      renderSudokuPlay();
+      sudokuTip("提示帮你填好一格啦 💡");
+      if (isSolved(sudoku.entries, game.solution, game.givens, { size })) finishSudoku();
+      break;
+    }
+    case "sudoku-clear":
+      if (sudoku) { const { size, level } = sudoku; startSudoku(size, level); toast("已清空，重新开始 🧹"); }
+      break;
+    case "claim-daily-card": claimDailyCard(); break;
     case "answer": answerQuestion(Number(el.dataset.index), el); break;
     case "next-question": nextQuestion(); break;
     case "quit-quiz":
@@ -970,7 +1292,7 @@ app.addEventListener("click", (event) => {
         const muted = state.muted;
         state = defaultState();
         state.muted = muted;
-        state.legacyMigrated = true;
+        state.migrated = true;
         save();
         toast("进度已重置");
         renderHome();

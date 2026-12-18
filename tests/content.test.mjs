@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ROUTES, NODES, CARDS, CHEST_COUNT } from "../src/content/index.mjs";
+import { ROUTES, NODES, CARDS, CHEST_COUNT, SEMESTER_SPLIT } from "../src/content/index.mjs";
 
 // 种子随机，保证可复现
 function seeded(seed) {
@@ -25,6 +25,20 @@ assert.equal(new Set(NODES.map((n) => n.id)).size, 282, "节点 id 不应重复"
 for (const route of ROUTES) {
   assert.equal(route.nodes.length, EXPECTED[route.key],
     `${route.key} 应有 ${EXPECTED[route.key]} 个节点，实际 ${route.nodes.length}`);
+}
+
+// 学期划分：每条路线上下两段都非空、上学期在前、节点带 semester
+for (const route of ROUTES) {
+  const split = SEMESTER_SPLIT[route.key];
+  assert.ok(Number.isInteger(split) && split > 0 && split < route.nodes.length,
+    `${route.key} 学期划分点异常：${split}`);
+  assert.equal(route.semesterSplit, split);
+  route.nodes.forEach((node, i) => {
+    assert.equal(node.semester, i < split ? "up" : "down",
+      `${node.id} 学期归属应为 ${i < split ? "up" : "down"}`);
+  });
+  assert.ok(route.nodes.some((n) => n.semester === "up"));
+  assert.ok(route.nodes.some((n) => n.semester === "down"));
 }
 
 // 每节点多随机种子生成 8-10 题，答案在选项内、选项唯一、讲解非空

@@ -1,9 +1,8 @@
 // 语文内容模块：一年级 32 个节点 + 二年级 36 个节点（人教版统编一、二年级知识点）。
-// 一年级下生字复用 src/chinese.mjs 的 454 条数据（createCharacterPlan 的 items，
-// 按字去重后 408 个）；一上、二年级生字为自编字表。古诗均为公版诗作，
+// 一年级下生字数据在 char-data.mjs（408 字去重）；一上、二年级生字为自编字表。古诗均为公版诗作，
 // 阅读短文全部自编，不复制现代课文原文。
 import { node, q, sample, pick, shuffle } from './util.mjs';
-import { createCharacterPlan } from '../chinese.mjs';
+import { G1_DOWN_CHARS } from './char-data.mjs';
 
 // ---------- 通用构造工具 ----------
 // 题库池条目：[题干, 答案, [干扰项...], 讲解, 提示?]
@@ -81,8 +80,7 @@ const readNode = (grade, section, title, passages) =>
         { rng, hint: e[4] || '回到短文里找一找。' }))));
 
 // 一年级下生字（454 条去重）
-const G1X = [...new Map(
-  createCharacterPlan().flatMap((p) => p.items).map((i) => [i.char, i])).values()];
+const G1X = G1_DOWN_CHARS;
 const slice = (arr, i, n) => arr.slice(Math.floor((arr.length * i) / n), Math.floor((arr.length * (i + 1)) / n));
 
 // 一年级上自编生字表

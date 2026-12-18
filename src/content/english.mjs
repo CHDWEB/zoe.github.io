@@ -1,18 +1,11 @@
 // 英语内容：一年级 20 节点 + 二年级 24 节点。
 // 背景：校内一年级起步 + 英孚校外 D 级已学完，难度不压到校内二年级以下。
-// 复用 src/english.mjs 的单词数据（createWordPlan），其余主题词在此补充。
+// 主题单词数据在 word-data.mjs，其余主题词在此补充。
 import { node, q, sample } from './util.mjs';
-import { createWordPlan } from '../english.mjs';
+import { WORD_GROUPS } from './word-data.mjs';
 
-const PLAN = Object.fromEntries(createWordPlan().map((l) => [l.id, l.words]));
-const COLORS = PLAN['word-colors'];
-const CLOTHES = PLAN['word-clothes'];
-const STATIONERY = PLAN['word-stationery'];
-const MONTHS = PLAN['word-months'];
-const SPORTS = PLAN['word-sports'];
-const SEASONS = PLAN['word-seasons'];
-const WEATHER = PLAN['word-weather'];
-const ANIMALS = PLAN['word-animals'];
+const { colors: COLORS, clothes: CLOTHES, stationery: STATIONERY, months: MONTHS,
+  sports: SPORTS, seasons: SEASONS, weather: WEATHER, animals: ANIMALS } = WORD_GROUPS;
 
 // 补充主题词 [英文, 中文]
 const NUMBERS = [

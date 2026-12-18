@@ -253,3 +253,68 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
 @media (prefers-reduced-motion: reduce) {
   .sparkle, .glow-ring, .card-back, .route-node.current { animation: none; }
 }
+
+/* ---------- 学期分隔带 ---------- */
+.semester-banner {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 3;
+  border-radius: 999px; padding: 9px 30px; font-size: 21px; font-weight: 800;
+  white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.16);
+}
+.semester-banner.up { background: linear-gradient(90deg,#ffe3ef,#fff3d6); border: 3px solid #f2a7c3; color: #a33d5f; }
+.semester-banner.down { background: linear-gradient(90deg,#ffe8cf,#e3f0ff); border: 3px solid #e8a93d; color: #8a5a00; }
+
+/* ---------- 数独 ---------- */
+.sudoku-tabs { display: flex; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+.sudoku-tab {
+  padding: 15px 32px; border-radius: 999px; font-size: 21px; font-weight: 800;
+  background: #fff; border: 3px solid #bcd6f2; color: #0b4f6c; box-shadow: 0 4px 0 #b9d9e6;
+}
+.sudoku-tab.on { background: linear-gradient(90deg,#2f9e8f,#4a90d9); color: #fff; border-color: transparent; }
+.sudoku-rule { font-size: 18px; color: #546e7a; margin-bottom: 16px; line-height: 1.6; }
+.sudoku-levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 13px; }
+.sudoku-level {
+  border-radius: 18px; background: #fff; border: 3px solid #b9dfc9; min-height: 96px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 8px 4px;
+}
+.sudoku-level .lv { font-size: 27px; font-weight: 800; }
+.sudoku-level .diff { font-size: 15px; font-weight: 700; }
+.sudoku-level .rec { font-size: 14px; color: #b26a00; min-height: 18px; }
+.sudoku-level.simple { border-color: #7fc98a; } .sudoku-level.simple .diff { color: #2e7d32; }
+.sudoku-level.normal { border-color: #8db8e8; } .sudoku-level.normal .diff { color: #1565c0; }
+.sudoku-level.challenge { border-color: #f0a35e; } .sudoku-level.challenge .diff { color: #e65100; }
+.sudoku-level.done { background: #f4fbf0; box-shadow: inset 0 0 0 2px #cdeac0; }
+.sudoku-level:active { transform: scale(.96); }
+.sudoku-layout { display: flex; gap: 26px; align-items: flex-start; flex-wrap: wrap; }
+.sudoku-board {
+  display: grid; grid-template-columns: repeat(var(--n), 1fr);
+  width: min(58vh, 560px); aspect-ratio: 1; flex: none;
+  background: #fff; border: 4px solid #2f7d6b; border-radius: 18px; overflow: hidden;
+  box-shadow: 0 10px 30px rgba(11,79,108,.25);
+}
+.sudoku-cell {
+  border: 1px solid #cfdde3; background: #fff; font-size: clamp(22px, 4.6vh, 36px);
+  font-weight: 800; color: #1565c0; display: flex; align-items: center; justify-content: center;
+  padding: 0; min-height: 0;
+}
+.sudoku-board.size-6 .sudoku-cell { font-size: clamp(28px, 6vh, 44px); }
+.sudoku-cell.given { color: #263238; background: #f2f7f4; }
+.sudoku-cell.same-unit { background: #eaf6ff; }
+.sudoku-cell.given.same-unit { background: #e2efe6; }
+.sudoku-cell.selected { background: #ffe9b8; box-shadow: inset 0 0 0 3px #ffb52e; }
+.sudoku-cell.conflict { background: #fdecea; color: #c62828; }
+.sudoku-cell.box-right { border-right: 3px solid #2f7d6b; }
+.sudoku-cell.box-bottom { border-bottom: 3px solid #2f7d6b; }
+.sudoku-cell .notes { font-size: 14px; color: #78909c; font-weight: 700; line-height: 1.3; padding: 2px; }
+.sudoku-side { flex: 1; min-width: 280px; }
+.sudoku-tip { font-size: 20px; font-weight: 700; margin-bottom: 14px; min-height: 28px; }
+.sudoku-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 420px; }
+.sudoku-num {
+  background: #f7fbff; border: 3px solid #bcd6f2; border-radius: 18px; min-height: 76px;
+  font-size: 32px; font-weight: 800; color: #0b4f6c; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 0;
+}
+.sudoku-num small { font-size: 14px; color: #90a4ae; font-weight: 700; }
+.sudoku-num:active { transform: scale(.95); background: #ffe9b8; }
+.sudoku-num:disabled { opacity: .4; }
+.sudoku-tools { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.sudoku-tools .ghost-btn.on { background: #ffe9b8; border-color: #ffb52e; color: #8a5a00; }
