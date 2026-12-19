@@ -16,7 +16,7 @@ export function searchLocalPoems(poems, q) {
   if (!query) return [];
   return poems
     .filter((p) => p.title.includes(query) || p.author.includes(query)
-      || p.lines.some((l) => l.includes(query)))
+      || p.lines.some((l) => l.includes(query)) || (p.note || "").includes(query))
     .map((p) => ({
       title: p.title, author: { name: p.author }, dynasty: { name: p.dynasty },
       content: p.lines, note: p.note || "",

@@ -84,11 +84,11 @@ for (const kind of ["cloze", "next-line", "feihua"]) {
   assert.equal(new Set(round.map((q) => `${q.prompt}::${q.answer}`)).size, 5);
 }
 
-// 名篇全文：三篇齐全、字段完整、长篇不进精选题库
-assert.deepEqual(FAMOUS_POEMS.map((p) => p.title), ["木兰诗", "蜀道难", "岳阳楼记"]);
+// 名篇全文：七篇齐全、字段完整、长篇不进精选题库
+assert.deepEqual(FAMOUS_POEMS.map((p) => p.title), ["木兰诗", "蜀道难", "岳阳楼记", "将进酒", "桃花源记", "出师表", "滕王阁序"]);
 for (const poem of FAMOUS_POEMS) {
   assert.ok(poem.author && poem.dynasty && poem.note, `名篇字段齐全：${poem.title}`);
-  assert.ok(poem.lines.length >= 20, `${poem.title} 是长篇全文（${poem.lines.length} 行）`);
+  assert.ok(poem.lines.length >= 12, `${poem.title} 是长篇全文（${poem.lines.length} 行）`);
   for (const line of poem.lines) assert.ok(stripPunct(line).length >= 3, `${poem.title} 每行非空`);
   assert.ok(!POEMS.some((p) => p.title === poem.title), `${poem.title} 不进游戏/每日题库`);
 }
@@ -96,6 +96,10 @@ const mulan = FAMOUS_POEMS[0].lines.join("");
 assert.ok(mulan.includes("唧唧复唧唧") && mulan.includes("安能辨我是雄雌"), "木兰诗首尾齐全");
 assert.ok(FAMOUS_POEMS[1].lines.join("").includes("难于上青天"), "蜀道难名句在");
 assert.ok(FAMOUS_POEMS[2].lines.join("").includes("先天下之忧而忧，后天下之乐而乐"), "岳阳楼记名句在");
+assert.ok(FAMOUS_POEMS[3].lines.join("").includes("天生我材必有用") && FAMOUS_POEMS[3].lines.join("").includes("与尔同销万古愁"), "将进酒首尾名句在");
+assert.ok(FAMOUS_POEMS[4].lines.join("").includes("落英缤纷") && FAMOUS_POEMS[4].lines.join("").includes("后遂无问津者"), "桃花源记首尾齐全");
+assert.ok(FAMOUS_POEMS[5].lines.join("").includes("临表涕零，不知所言"), "出师表结尾在");
+assert.ok(FAMOUS_POEMS[6].lines.join("").includes("落霞与孤鹜齐飞，秋水共长天一色") && FAMOUS_POEMS[6].lines.join("").includes("槛外长江空自流"), "滕王阁序名句与结尾在");
 
 // 本地搜索：名篇按诗名/作者/诗句都能命中
 const allLocal = [...POEMS, ...FAMOUS_POEMS];
@@ -103,6 +107,13 @@ assert.equal(searchLocalPoems(allLocal, "木兰诗")[0].title, "木兰诗");
 assert.equal(searchLocalPoems(allLocal, "蜀道难")[0].author.name, "李白");
 assert.equal(searchLocalPoems(allLocal, "范仲淹")[0].title, "岳阳楼记");
 assert.equal(searchLocalPoems(allLocal, "唧唧复唧唧")[0].title, "木兰诗");
+assert.equal(searchLocalPoems(allLocal, "将进酒")[0].author.name, "李白");
+assert.equal(searchLocalPoems(allLocal, "陶渊明")[0].title, "桃花源记");
+assert.equal(searchLocalPoems(allLocal, "诸葛亮")[0].title, "出师表");
+assert.equal(searchLocalPoems(allLocal, "王勃")[0].title, "滕王阁序");
+assert.equal(searchLocalPoems(allLocal, "天生我材必有用")[0].title, "将进酒");
+assert.equal(searchLocalPoems(allLocal, "落霞与孤鹜齐飞")[0].title, "滕王阁序");
+assert.equal(searchLocalPoems(allLocal, "鞠躬尽瘁")[0].title, "出师表");
 assert.ok(searchLocalPoems(allLocal, "李白").length >= 3, "短词本地搜诗人");
 assert.deepEqual(searchLocalPoems(allLocal, "不存在的词xyz"), []);
 

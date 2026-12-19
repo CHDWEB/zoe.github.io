@@ -1149,7 +1149,7 @@ function renderPoetrySearch() {
       <button type="button" class="primary-btn" data-action="poetry-do-search" id="poetry-search-btn">搜索</button>
     </div>
     <div class="poetry-quick">
-      ${["李白", "杜甫", "春晓", "月", "苏轼", "木兰诗", "蜀道难", "岳阳楼记"].map((w) => `
+      ${["李白", "杜甫", "春晓", "月", "苏轼", "木兰诗", "蜀道难", "岳阳楼记", "将进酒"].map((w) => `
         <button type="button" class="ghost-btn" data-action="poetry-quick" data-word="${w}">${w}</button>`).join("")}
     </div>
     <div id="poetry-results">
