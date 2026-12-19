@@ -8,8 +8,8 @@ import {
   createSudokuGame, listSudokuPuzzles, findConflicts, isSolved, cellKey,
 } from "./sudoku.mjs";
 import { createSoundController } from "./sound.mjs";
-import { POEMS, FEIHUA_CHARS } from "./content/poetry-data.mjs";
-import { dailyPoem, makePoetryRound } from "./poetry.mjs";
+import { POEMS, FAMOUS_POEMS, FEIHUA_CHARS } from "./content/poetry-data.mjs";
+import { dailyPoem, makePoetryRound, searchLocalPoems, rankPoetryResults } from "./poetry.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
 const app = document.querySelector("#app");
@@ -1091,7 +1091,7 @@ function renderPoemDetail(view) {
       <span class="pill">${esc(view.dynasty || "")} · ${esc(view.author || "")}</span>
       <span class="pill">🐾 ${state.points}</span>
     </div>
-    <div class="poem-scroll">
+    <div class="poem-scroll${view.lines.length > 12 ? " long" : ""}">
       <div class="poem-title">${esc(view.title)}</div>
       <div class="poem-author">${esc(view.dynasty || "")} · ${esc(view.author || "")}</div>
       <div class="poem-lines" id="poem-lines">${poemLinesHtml(view.lines)}</div>
@@ -1149,7 +1149,7 @@ function renderPoetrySearch() {
       <button type="button" class="primary-btn" data-action="poetry-do-search" id="poetry-search-btn">搜索</button>
     </div>
     <div class="poetry-quick">
-      ${["李白", "杜甫", "春晓", "月", "苏轼"].map((w) => `
+      ${["李白", "杜甫", "春晓", "月", "苏轼", "木兰诗", "蜀道难", "岳阳楼记"].map((w) => `
         <button type="button" class="ghost-btn" data-action="poetry-quick" data-word="${w}">${w}</button>`).join("")}
     </div>
     <div id="poetry-results">
@@ -1184,20 +1184,20 @@ async function doPoetrySearch(raw) {
   if (box) box.innerHTML = `<p class="poetry-msg">正在诗词宝库里找「${esc(q)}」… 🔍</p>`;
   const btn = document.querySelector("#poetry-search-btn");
   if (btn) btn.disabled = true;
-  // 先搜本地精选诗库（适龄、离线可用）；在线 API 的搜索要求关键词至少 3 个字，
-  // 「李白」「月」这类短词会被它拒绝，所以短词只走本地，长词再合并在线结果。
-  const local = POEMS
-    .filter((p) => p.title.includes(q) || p.author.includes(q) || p.lines.some((l) => l.includes(q)))
-    .map((p) => ({ title: p.title, author: { name: p.author }, dynasty: { name: p.dynasty }, content: p.lines }));
+  // 先搜本地精选诗库+名篇全文（适龄、离线可用，木兰诗/岳阳楼记在线库里没有）；
+  // 在线 API 的搜索要求关键词至少 3 个字，「李白」「月」这类短词会被它拒绝，
+  // 所以短词只走本地，长词再合并在线结果。在线一次取 100 条再客户端重排，
+  // 否则《蜀道难》这种会被 API 的相关度排序埋到第 4 页。
+  const local = searchLocalPoems([...POEMS, ...FAMOUS_POEMS], q);
   let remote = [];
   let remoteError = "";
   if (q.length >= 3) {
     try {
-      const resp = await fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(q)}`);
+      const resp = await fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(q)}&pageSize=100`);
       if (resp.status === 429) throw new Error("rate");
       if (!resp.ok) throw new Error(String(resp.status));
       const json = await resp.json();
-      remote = json.data || [];
+      remote = rankPoetryResults(json.data || [], q);
     } catch (err) {
       remoteError = err.message === "rate"
         ? "搜得太快啦，诗词宝库要喘口气，等一分钟再搜吧 🐢"
@@ -1640,7 +1640,7 @@ app.addEventListener("click", (event) => {
         sound.play("tap");
         renderPoemDetail({
           title: r.title, author: r.author?.name || "", dynasty: r.dynasty?.name || "",
-          lines: r.content || [], note: "", back: "poetry-search",
+          lines: r.content || [], note: r.note || "", back: "poetry-search",
         });
       }
       break;

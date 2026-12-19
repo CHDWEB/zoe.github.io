@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { POEMS, FEIHUA_CHARS } from "../src/content/poetry-data.mjs";
+import { POEMS, FAMOUS_POEMS, FEIHUA_CHARS } from "../src/content/poetry-data.mjs";
 import {
   stripPunct, dailyPoem, makeClozeQuestion, makeNextLineQuestion,
-  makeFeihuaQuestion, makePoetryRound,
+  makeFeihuaQuestion, makePoetryRound, searchLocalPoems, rankPoetryResults,
 } from "../src/poetry.mjs";
 
 // 种子随机，保证测试可复现
@@ -84,4 +84,45 @@ for (const kind of ["cloze", "next-line", "feihua"]) {
   assert.equal(new Set(round.map((q) => `${q.prompt}::${q.answer}`)).size, 5);
 }
 
-console.log(`poetry ok: ${POEMS.length} 首精选诗`);
+// 名篇全文：三篇齐全、字段完整、长篇不进精选题库
+assert.deepEqual(FAMOUS_POEMS.map((p) => p.title), ["木兰诗", "蜀道难", "岳阳楼记"]);
+for (const poem of FAMOUS_POEMS) {
+  assert.ok(poem.author && poem.dynasty && poem.note, `名篇字段齐全：${poem.title}`);
+  assert.ok(poem.lines.length >= 20, `${poem.title} 是长篇全文（${poem.lines.length} 行）`);
+  for (const line of poem.lines) assert.ok(stripPunct(line).length >= 3, `${poem.title} 每行非空`);
+  assert.ok(!POEMS.some((p) => p.title === poem.title), `${poem.title} 不进游戏/每日题库`);
+}
+const mulan = FAMOUS_POEMS[0].lines.join("");
+assert.ok(mulan.includes("唧唧复唧唧") && mulan.includes("安能辨我是雄雌"), "木兰诗首尾齐全");
+assert.ok(FAMOUS_POEMS[1].lines.join("").includes("难于上青天"), "蜀道难名句在");
+assert.ok(FAMOUS_POEMS[2].lines.join("").includes("先天下之忧而忧，后天下之乐而乐"), "岳阳楼记名句在");
+
+// 本地搜索：名篇按诗名/作者/诗句都能命中
+const allLocal = [...POEMS, ...FAMOUS_POEMS];
+assert.equal(searchLocalPoems(allLocal, "木兰诗")[0].title, "木兰诗");
+assert.equal(searchLocalPoems(allLocal, "蜀道难")[0].author.name, "李白");
+assert.equal(searchLocalPoems(allLocal, "范仲淹")[0].title, "岳阳楼记");
+assert.equal(searchLocalPoems(allLocal, "唧唧复唧唧")[0].title, "木兰诗");
+assert.ok(searchLocalPoems(allLocal, "李白").length >= 3, "短词本地搜诗人");
+assert.deepEqual(searchLocalPoems(allLocal, "不存在的词xyz"), []);
+
+// 在线结果重排：标题完全相同最前，其次标题包含、作者相同、正文包含；
+// 同标题+同作者去重保留内容最长的一首
+const remoteFixture = [
+  { title: "送友人入蜀", author: { name: "李白" }, content: ["蜀道难行，君且慢行。"] },
+  { title: "蜀道难", author: { name: "李白" }, content: ["噫吁嚱，危乎高哉！"] },
+  { title: "蜀道难", author: { name: "李白" }, content: ["噫吁嚱，危乎高哉！", "蜀道之难，难于上青天！", "蚕丛及鱼凫，开国何茫然！"] },
+  { title: "蜀道难行", author: { name: "某诗人" }, content: ["行路难。"] },
+  { title: "将进酒", author: { name: "蜀道难" }, content: ["君不见黄河之水天上来。"] },
+];
+const ranked = rankPoetryResults(remoteFixture, "蜀道难");
+assert.equal(ranked.length, 4, "同标题同作者去重");
+assert.equal(ranked[0].title, "蜀道难", "标题完全相同排最前");
+assert.equal(ranked[0].content.length, 3, "去重保留内容最长的一首");
+assert.equal(ranked[1].title, "蜀道难行", "其次标题包含");
+assert.equal(ranked[2].title, "将进酒", "再其次作者相同");
+assert.equal(ranked[3].title, "送友人入蜀", "最后正文包含");
+assert.deepEqual(rankPoetryResults([], "蜀道难"), []);
+assert.deepEqual(rankPoetryResults(null, "蜀道难"), []);
+
+console.log(`poetry ok: ${POEMS.length} 首精选诗 + ${FAMOUS_POEMS.length} 篇名篇`);

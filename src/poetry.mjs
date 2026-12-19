@@ -10,6 +10,45 @@ export function stripPunct(text) {
   return String(text).replace(PUNCT, "").replace(/\s+/g, "");
 }
 
+// 本地搜索：按诗名/作者/诗句模糊匹配，统一成与在线 API 相同的结果形状。
+export function searchLocalPoems(poems, q) {
+  const query = String(q || "").trim();
+  if (!query) return [];
+  return poems
+    .filter((p) => p.title.includes(query) || p.author.includes(query)
+      || p.lines.some((l) => l.includes(query)))
+    .map((p) => ({
+      title: p.title, author: { name: p.author }, dynasty: { name: p.dynasty },
+      content: p.lines, note: p.note || "",
+    }));
+}
+
+// 在线搜索结果重排：API 相关度排序不可靠（《蜀道难》能排到第 4 页），
+// 客户端按标题完全相同 > 标题包含 > 作者相同 > 正文包含重排；
+// 同标题+同作者去重，保留内容最长的一首（同一首诗常有多个版本）。
+export function rankPoetryResults(results, q) {
+  const query = String(q || "").trim();
+  const byKey = new Map();
+  for (const r of results || []) {
+    if (!r || !r.title) continue;
+    const key = `${r.title}|${r.author?.name || ""}`;
+    const len = (r.content || []).join("").length;
+    const prev = byKey.get(key);
+    if (!prev || len > prev.len) byKey.set(key, { r, len });
+  }
+  const score = (r) => {
+    if (r.title === query) return 0;
+    if (r.title.includes(query)) return 1;
+    if ((r.author?.name || "") === query) return 2;
+    if ((r.content || []).some((l) => l.includes(query))) return 3;
+    return 4;
+  };
+  return [...byKey.values()]
+    .map(({ r }, i) => ({ r, i, s: score(r) }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map(({ r }) => r);
+}
+
 // 每日一诗：按日期轮换，同一天固定一首，逐日往后走。
 export function dailyPoem(poems, dateStr) {
   if (!poems.length) return null;

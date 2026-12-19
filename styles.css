@@ -346,6 +346,11 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
   color: #37474f; padding: 8px 22px; border-radius: 16px; line-height: 1.4;
 }
 .poem-line.read { color: #2e7d32; }
+/* 长篇名篇（木兰诗/蜀道难/岳阳楼记）：字号适中、左对齐，整页可滚动阅读 */
+.poem-scroll.long { max-width: 860px; text-align: left; }
+.poem-scroll.long .poem-title, .poem-scroll.long .poem-author { text-align: center; }
+.poem-scroll.long .poem-lines { align-items: stretch; }
+.poem-scroll.long .poem-line { font-size: 25px; letter-spacing: 2px; text-align: left; line-height: 1.55; }
 .poem-line.lit { background: #fff3b0; box-shadow: 0 0 0 3px #ffd968, 0 0 22px rgba(255,217,104,.8); color: #5c3a00; }
 .poem-note { margin-top: 20px; font-size: 19px; line-height: 1.6; color: #6d4c41; background: rgba(255,255,255,.65); border-radius: 16px; padding: 14px 20px; }
 .poem-actions { display: flex; gap: 14px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
