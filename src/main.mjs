@@ -1184,20 +1184,33 @@ async function doPoetrySearch(raw) {
   if (box) box.innerHTML = `<p class="poetry-msg">正在诗词宝库里找「${esc(q)}」… 🔍</p>`;
   const btn = document.querySelector("#poetry-search-btn");
   if (btn) btn.disabled = true;
-  try {
-    const resp = await fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(q)}`);
-    if (resp.status === 429) throw new Error("rate");
-    if (!resp.ok) throw new Error(String(resp.status));
-    const json = await resp.json();
-    poetrySearch = { query: q, results: (json.data || []).slice(0, 20), error: "" };
-    sound.play("pop");
-  } catch (err) {
-    poetrySearch = {
-      query: q, results: null,
-      error: err.message === "rate"
+  // 先搜本地精选诗库（适龄、离线可用）；在线 API 的搜索要求关键词至少 3 个字，
+  // 「李白」「月」这类短词会被它拒绝，所以短词只走本地，长词再合并在线结果。
+  const local = POEMS
+    .filter((p) => p.title.includes(q) || p.author.includes(q) || p.lines.some((l) => l.includes(q)))
+    .map((p) => ({ title: p.title, author: { name: p.author }, dynasty: { name: p.dynasty }, content: p.lines }));
+  let remote = [];
+  let remoteError = "";
+  if (q.length >= 3) {
+    try {
+      const resp = await fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(q)}`);
+      if (resp.status === 429) throw new Error("rate");
+      if (!resp.ok) throw new Error(String(resp.status));
+      const json = await resp.json();
+      remote = json.data || [];
+    } catch (err) {
+      remoteError = err.message === "rate"
         ? "搜得太快啦，诗词宝库要喘口气，等一分钟再搜吧 🐢"
-        : "暂时连不上诗词宝库（可能没网），先去玩飞花令，待会儿再来搜吧 📡",
-    };
+        : "暂时连不上诗词宝库（可能没网），先去玩飞花令，待会儿再来搜吧 📡";
+    }
+  }
+  const seen = new Set(local.map((r) => `${r.title}|${r.author.name}`));
+  const merged = [...local, ...remote.filter((r) => !seen.has(`${r.title}|${r.author?.name || ""}`))].slice(0, 20);
+  if (merged.length) {
+    poetrySearch = { query: q, results: merged, error: "" };
+    sound.play("pop");
+  } else {
+    poetrySearch = { query: q, results: q.length >= 3 && remoteError ? null : [], error: remoteError };
     sound.play("wrong");
   }
   renderPoetrySearch();
