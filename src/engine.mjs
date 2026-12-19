@@ -52,6 +52,8 @@ export const POINTS = {
   weeklyStreak: 50,
   habitatSet: 100,
   shinyCard: 50,
+  poetryDaily: 10, // 每日一诗读完奖励（每天一次）
+  poetryGame: 10,  // 诗词小游戏一局答对过半的完成奖励
 };
 
 // 下一张未获得的动物卡（按卡序），集齐返回 null。
@@ -67,6 +69,16 @@ export function dailyCardReward(daily, cards, ownedIds) {
   const card = nextUnownedCard(cards, ownedIds);
   if (card) return { action: "card", cardId: card.id };
   return { action: "points", points: POINTS.dailyCardFull };
+}
+
+// 跨天结算：昨天三项完成但没领卡，结转一张待补领卡，不因过夜作废。
+export function rolloverDaily(daily, today) {
+  if (!daily || daily.date === today) return { daily, carriedCard: false };
+  const carriedCard = Boolean(daily.date && daily.newDone && daily.reviewDone && daily.freeDone && !daily.cardClaimed);
+  return {
+    daily: { date: today, newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false },
+    carriedCard,
+  };
 }
 
 // 宝箱关发卡：原卡未被拿走就发原卡；已被今日任务拿走则改发下一张未获得；

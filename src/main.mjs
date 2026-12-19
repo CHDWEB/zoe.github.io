@@ -2,12 +2,14 @@ import { SUBJECTS, ROUTES, NODES, NODE_BY_ID, CARDS, CARD_BY_ID, routeOf } from 
 import {
   titleFor, starsFor, questionPoints, streakBonus, completionPoints, POINTS,
   nextReview, newWrongEntry, placementPassed, PLACEMENT_MAX_SKIP,
-  nextStreakDays, todayStr, dailyCardReward, chestCardFor,
+  nextStreakDays, todayStr, dailyCardReward, chestCardFor, rolloverDaily, nextUnownedCard,
 } from "./engine.mjs";
 import {
   createSudokuGame, listSudokuPuzzles, findConflicts, isSolved, cellKey,
 } from "./sudoku.mjs";
 import { createSoundController } from "./sound.mjs";
+import { POEMS, FEIHUA_CHARS } from "./content/poetry-data.mjs";
+import { dailyPoem, makePoetryRound } from "./poetry.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
 const app = document.querySelector("#app");
@@ -32,7 +34,9 @@ function defaultState() {
     lastWeeklyBonus: "",
     daily: { date: "", newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false },
     chestsClaimed: [],   // 已爆过卡的宝箱关 nodeId
+    pendingDailyCards: 0, // 往日完成今日任务但没领、结转待补领的动物卡数
     sudoku: {},          // "6-1"/"9-81" -> { stars, bestSeconds }
+    poetry: { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 },
     muted: false,
     migrated: false,
     habitatBonusGiven: [],
@@ -108,8 +112,11 @@ function ownedCards() {
 function ensureDaily() {
   const today = todayStr();
   if (state.daily.date !== today) {
-    state.daily = { date: today, newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false };
+    const rolled = rolloverDaily(state.daily, today);
+    state.daily = rolled.daily;
+    if (rolled.carriedCard) state.pendingDailyCards = (state.pendingDailyCards || 0) + 1;
     state.todaySeconds = 0;
+    save();
   }
   if (dueWrong().length === 0 && unlitCards().length === 0) state.daily.reviewDone = true;
 }
@@ -164,6 +171,23 @@ function checkDailyReward() {
 // 今日任务动物卡：完成三项后爆一张卡；已完成但没领的（补发）也能领。
 function claimDailyCard() {
   ensureDaily();
+  if ((state.pendingDailyCards || 0) > 0) {
+    const cardId = nextUnownedCard(CARDS, ownedCardIds())?.id;
+    if (!cardId) {
+      state.pendingDailyCards -= 1;
+      addPoints(POINTS.dailyCardFull, "动物卡已集齐，补领改给额外奖励");
+      sound.play("fanfare");
+      save();
+      renderHome();
+      return;
+    }
+    openCardBurst(cardId, {
+      source: "daily",
+      onObtained: () => { state.pendingDailyCards = Math.max(0, (state.pendingDailyCards || 1) - 1); },
+      onClose: () => renderHome(),
+    });
+    return;
+  }
   const reward = dailyCardReward(state.daily, CARDS, ownedCardIds());
   if (reward.action === "card") {
     pendingDailyCard = false;
@@ -252,7 +276,9 @@ function renderHome() {
         <li class="${d.freeDone ? "done" : ""}">自选一关</li>
       </ul>
       <p style="margin:8px 0">完成奖励 🐾 +${POINTS.dailyTask} 和一张动物卡 🎁${d.rewarded ? "（积分已领取 ✅）" : ""}</p>
-      ${dailyRewardNow.action === "card"
+      ${(state.pendingDailyCards || 0) > 0
+        ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 补领动物卡（还有 ${state.pendingDailyCards} 张）</button>`
+        : dailyRewardNow.action === "card"
         ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 领取今日动物卡</button>`
         : dailyRewardNow.action === "points"
           ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 领取额外 🐾 +${dailyRewardNow.points}</button>`
@@ -261,6 +287,7 @@ function renderHome() {
     <div class="map-corner">
       <button type="button" class="corner-btn" data-action="open-album">🃏 动物图鉴</button>
       <button type="button" class="corner-btn" data-action="open-review">📝 复习${due > 0 ? ` (${due})` : ""}</button>
+      <button type="button" class="corner-btn" data-action="open-poetry">📜 诗词</button>
       <button type="button" class="corner-btn" data-action="open-sudoku">🧩 数独</button>
     </div>
     <button type="button" class="parent-entry" data-action="parent-hint">家长入口（长按）</button>
@@ -972,6 +999,336 @@ function finishSudoku() {
   };
 }
 
+/* ================= 诗词专区 =================
+   精选诗库（本地）出题保证适龄；在线诗词 API（poetry.palemoky.com，
+   免费无 Key）用于模糊搜索和每日一诗正文刷新，离线/限流时优雅降级。 */
+
+const POETRY_API = "https://poetry.palemoky.com";
+const POETRY_GAMES = {
+  feihua: { icon: "🌸", name: "飞花令", desc: "四句诗里，找出带令字的那一句" },
+  cloze: { icon: "✏️", name: "选词填空", desc: "把诗句里缺的词填回去" },
+  "next-line": { icon: "🔗", name: "上下句接龙", desc: "给上句，选出正确的下句" },
+};
+
+function ensurePoetry() {
+  if (!state.poetry) {
+    state.poetry = { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 };
+  }
+  return state.poetry;
+}
+
+function renderPoetryHome() {
+  const p = ensurePoetry();
+  const todayPoem = dailyPoem(POEMS, todayStr());
+  const readToday = p.dailyReadDate === todayStr();
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
+      <h1>📜 诗词小岛</h1>
+      <span class="pill">🐾 ${state.points}</span>
+      ${p.games ? `<span class="pill">已玩 ${p.games} 局 · 最佳连对 🔥 ${p.bestStreak}</span>` : ""}
+    </div>
+    <div class="poetry-menu">
+      <button type="button" class="poetry-card daily" data-action="poetry-daily">
+        <span class="poetry-card-icon">🌅</span>
+        <span class="poetry-card-name">每日一诗</span>
+        <span class="poetry-card-desc">今天是《${esc(todayPoem.title)}》· ${esc(todayPoem.author)}${readToday ? "（已读完 ✅）" : `，读完 🐾 +${POINTS.poetryDaily}`}</span>
+      </button>
+      <button type="button" class="poetry-card search" data-action="poetry-search">
+        <span class="poetry-card-icon">🔍</span>
+        <span class="poetry-card-name">搜诗词</span>
+        <span class="poetry-card-desc">输入诗人、诗名或一句诗，马上找到它</span>
+      </button>
+      ${Object.entries(POETRY_GAMES).map(([kind, g]) => `
+      <button type="button" class="poetry-card" data-action="poetry-game" data-kind="${kind}">
+        <span class="poetry-card-icon">${g.icon}</span>
+        <span class="poetry-card-name">${g.name}</span>
+        <span class="poetry-card-desc">${g.desc}（一局 5 题）</span>
+      </button>`).join("")}
+    </div>
+    <p class="poetry-foot">🫧 小泡泡说：每天读一首诗，肚子里就会装满漂亮的句子啦！</p>
+  </section>`;
+}
+
+// 逐句朗读（中文 TTS），读到哪句亮哪句。
+function speakPoemLines(lines) {
+  if (!("speechSynthesis" in window)) { toast("这台设备暂时不能朗读，自己大声读出来吧 📖"); return; }
+  window.speechSynthesis.cancel();
+  lines.forEach((line, i) => {
+    const u = new SpeechSynthesisUtterance(line);
+    u.lang = "zh-CN";
+    u.rate = 0.82;
+    u.onstart = () => {
+      app.querySelectorAll(".poem-line").forEach((el, j) => {
+        el.classList.toggle("lit", j === i);
+        if (j < i) el.classList.add("read");
+      });
+    };
+    u.onend = () => {
+      if (i === lines.length - 1) {
+        app.querySelectorAll(".poem-line").forEach((el) => el.classList.add("read"));
+      }
+    };
+    window.speechSynthesis.speak(u);
+  });
+}
+
+function poemLinesHtml(lines) {
+  return lines.map((line, i) => `
+    <button type="button" class="poem-line" data-action="poetry-line" data-index="${i}">${esc(line)}</button>`).join("");
+}
+
+let currentPoemView = null; // { title, author, dynasty, lines, note, back }
+
+function renderPoemDetail(view) {
+  currentPoemView = view;
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="${view.back}">← 返回</button>
+      <h1>📜 ${esc(view.title)}</h1>
+      <span class="pill">${esc(view.dynasty || "")} · ${esc(view.author || "")}</span>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="poem-scroll">
+      <div class="poem-title">${esc(view.title)}</div>
+      <div class="poem-author">${esc(view.dynasty || "")} · ${esc(view.author || "")}</div>
+      <div class="poem-lines" id="poem-lines">${poemLinesHtml(view.lines)}</div>
+      ${view.note ? `<p class="poem-note">💡 ${esc(view.note)}</p>` : ""}
+      <div class="poem-actions">
+        <button type="button" class="primary-btn" data-action="poetry-speak">🔊 听朗读</button>
+        ${view.daily ? (ensurePoetry().dailyReadDate === todayStr()
+          ? `<button type="button" class="ghost-btn" disabled>今天已读完 ✅ 明天再来</button>`
+          : `<button type="button" class="primary-btn" data-action="poetry-daily-done">我读完啦 🐾 +${POINTS.poetryDaily}</button>`) : ""}
+      </div>
+      <p class="poem-tip">点任意一句，也能单独听那一句哦。</p>
+    </div>
+  </section>`;
+}
+
+let dailyRefreshTried = "";
+function renderDailyPoem() {
+  const poem = dailyPoem(POEMS, todayStr());
+  renderPoemDetail({ ...poem, back: "open-poetry", daily: true });
+  // 尝试用在线 API 按诗名刷新正文（不阻塞，失败就用本地精选数据）
+  const today = todayStr();
+  if (dailyRefreshTried === today) return;
+  dailyRefreshTried = today;
+  const plainTitle = poem.title.replace(/（.*?）/g, "");
+  fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(plainTitle)}`)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((json) => {
+      const hit = (json.data || []).find((d) =>
+        d.title === plainTitle && d.author?.name === poem.author
+        && Array.isArray(d.content) && d.content.length >= 2 && d.content.length <= 12);
+      const box = document.querySelector("#poem-lines");
+      if (!hit || !box || currentPoemView?.title !== poem.title) return;
+      currentPoemView = { ...currentPoemView, lines: hit.content };
+      box.innerHTML = poemLinesHtml(hit.content);
+    })
+    .catch(() => { /* 离线/限流：本地数据照常读 */ });
+}
+
+/* ---- 搜诗词（在线 API 模糊搜索：诗人/诗名/诗句） ---- */
+
+let poetrySearch = { query: "", results: null, error: "" };
+
+function renderPoetrySearch() {
+  const { query, results, error } = poetrySearch;
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="open-poetry">← 诗词小岛</button>
+      <h1>🔍 搜诗词</h1>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="poetry-search-bar">
+      <input id="poetry-q" type="search" inputmode="search" autocomplete="off"
+        placeholder="试试输入：李白 / 静夜思 / 床前明月光" value="${esc(query)}">
+      <button type="button" class="primary-btn" data-action="poetry-do-search" id="poetry-search-btn">搜索</button>
+    </div>
+    <div class="poetry-quick">
+      ${["李白", "杜甫", "春晓", "月", "苏轼"].map((w) => `
+        <button type="button" class="ghost-btn" data-action="poetry-quick" data-word="${w}">${w}</button>`).join("")}
+    </div>
+    <div id="poetry-results">
+      ${error ? `<p class="poetry-msg">${esc(error)}</p>` : ""}
+      ${results && results.length === 0 && !error
+        ? `<p class="poetry-msg">没有找到「${esc(query)}」，换个词试试？比如诗人名字或诗的题目。</p>` : ""}
+      ${results && results.length ? `
+        <p class="poetry-msg">找到 ${results.length} 首${results.length >= 20 ? "（只显示前 20 首，输入更具体的词可以缩小范围）" : ""}，点一首看看：</p>
+        <div class="poetry-result-list">
+          ${results.map((r, i) => `
+          <button type="button" class="poetry-result" data-action="poetry-result" data-index="${i}">
+            <span class="pr-title">《${esc(r.title)}》</span>
+            <span class="pr-meta">${esc(r.dynasty?.name || "")} · ${esc(r.author?.name || "")}</span>
+            <span class="pr-first">${esc(r.content?.[0] || "")}</span>
+          </button>`).join("")}
+        </div>` : ""}
+      ${!results && !error ? `<p class="poetry-msg">这里连着一个有 37 万首诗的大宝库 📚 输入诗人、诗名或者记得的一句诗，都能找到。</p>` : ""}
+    </div>
+  </section>`;
+  const input = document.querySelector("#poetry-q");
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doPoetrySearch(input.value);
+  });
+}
+
+async function doPoetrySearch(raw) {
+  const q = String(raw || "").trim();
+  if (!q) { toast("先输入诗人、诗名或一句诗哦"); return; }
+  poetrySearch = { query: q, results: null, error: "" };
+  renderPoetrySearch();
+  const box = document.querySelector("#poetry-results");
+  if (box) box.innerHTML = `<p class="poetry-msg">正在诗词宝库里找「${esc(q)}」… 🔍</p>`;
+  const btn = document.querySelector("#poetry-search-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(q)}`);
+    if (resp.status === 429) throw new Error("rate");
+    if (!resp.ok) throw new Error(String(resp.status));
+    const json = await resp.json();
+    poetrySearch = { query: q, results: (json.data || []).slice(0, 20), error: "" };
+    sound.play("pop");
+  } catch (err) {
+    poetrySearch = {
+      query: q, results: null,
+      error: err.message === "rate"
+        ? "搜得太快啦，诗词宝库要喘口气，等一分钟再搜吧 🐢"
+        : "暂时连不上诗词宝库（可能没网），先去玩飞花令，待会儿再来搜吧 📡",
+    };
+    sound.play("wrong");
+  }
+  renderPoetrySearch();
+}
+
+/* ---- 诗词小游戏（飞花令/选词填空/上下句接龙，一局 5 题） ---- */
+
+let poetryGame = null;
+
+function startPoetryGame(kind) {
+  poetryGame = {
+    kind,
+    questions: makePoetryRound(kind, POEMS, Math.random, FEIHUA_CHARS, 5),
+    idx: 0, correct: 0, streak: 0, bestStreak: 0, pointsEarned: 0,
+    answered: false, startedAt: Date.now(),
+  };
+  sound.play("tap");
+  renderPoetryQuiz();
+}
+
+function renderPoetryQuiz() {
+  const g = poetryGame;
+  const q = g.questions[g.idx];
+  const meta = POETRY_GAMES[g.kind];
+  app.innerHTML = `
+  <section class="page quiz-page">
+    <div class="quiz-head">
+      <button type="button" class="back-btn" data-action="poetry-quit">← 退出</button>
+      <span class="quiz-title">📜 ${meta.icon} ${meta.name}</span>
+      <div class="progress-bar"><i style="width:${(g.idx / g.questions.length) * 100}%"></i></div>
+      <span class="pill">${g.idx + 1}/${g.questions.length}</span>
+      <span class="streak-flame ${g.streak >= 3 ? "big" : ""}">🔥 连对 ${g.streak}</span>
+    </div>
+    <div class="question-card">
+      <div class="question-text">${esc(q.prompt)}</div>
+    </div>
+    <div class="options">
+      ${q.options.map((opt, i) => `
+        <button type="button" class="option-btn ${String(opt).length > 14 ? "long" : ""}"
+          data-action="poetry-answer" data-index="${i}">${esc(opt)}</button>`).join("")}
+    </div>
+    <div class="feedback" id="feedback"></div>
+    <div class="quiz-foot">
+      <button type="button" class="primary-btn" data-action="poetry-next" id="next-btn" style="display:none">
+        ${g.idx + 1 >= g.questions.length ? "看结果 🎉" : "下一题 →"}
+      </button>
+      <span class="buddy">🫧 小泡泡陪你一起想</span>
+    </div>
+  </section>`;
+  g.answered = false;
+}
+
+function answerPoetry(index, btn) {
+  const g = poetryGame;
+  if (!g || g.answered) return;
+  g.answered = true;
+  const q = g.questions[g.idx];
+  const correct = q.options[index] === q.answer;
+  app.querySelectorAll(".option-btn").forEach((b, i) => {
+    if (q.options[i] === q.answer) b.classList.add("right");
+    else if (i === index) b.classList.add("wrong");
+    else b.classList.add("dim");
+  });
+  const feedback = app.querySelector("#feedback");
+  if (correct) {
+    g.correct += 1;
+    g.streak += 1;
+    g.bestStreak = Math.max(g.bestStreak, g.streak);
+    let pts = questionPoints({});
+    const bonus = streakBonus(g.streak);
+    pts += bonus;
+    if (bonus) toast(`连对 ${g.streak} 题，额外奖励 🐾 +${bonus}`);
+    g.pointsEarned += pts;
+    state.points += pts;
+    sound.play(g.streak >= 5 ? "streak" : "correct");
+    feedback.className = "feedback show good";
+    feedback.innerHTML = `🎉 ${PRAISE[Math.floor(Math.random() * PRAISE.length)]} 🐾 +${pts}<br>${esc(q.explain)}`;
+    flyStars(btn);
+  } else {
+    g.streak = 0;
+    sound.play("wrong");
+    feedback.className = "feedback show try";
+    feedback.innerHTML = `差一点点，正确答案是「${esc(q.answer)}」。<br>${esc(q.explain)}`;
+  }
+  app.querySelector("#next-btn").style.display = "";
+  const bar = app.querySelector(".progress-bar i");
+  if (bar) bar.style.width = `${((g.idx + 1) / g.questions.length) * 100}%`;
+  save();
+}
+
+function finishPoetryGame() {
+  const g = poetryGame;
+  const total = g.questions.length;
+  const accuracy = total ? g.correct / total : 0;
+  const stars = starsFor(accuracy);
+  let bonus = 0;
+  if (g.correct >= 3) {
+    bonus = POINTS.poetryGame;
+    state.points += bonus;
+    g.pointsEarned += bonus;
+  }
+  const p = ensurePoetry();
+  p.games += 1;
+  p.correct += g.correct;
+  p.total += total;
+  p.bestStreak = Math.max(p.bestStreak, g.bestStreak);
+  const elapsed = Math.round((Date.now() - g.startedAt) / 1000);
+  state.studySeconds += elapsed;
+  state.todaySeconds += elapsed;
+  touchStudyDay();
+  save();
+  sound.play(stars >= 2 ? "fanfare" : stars >= 1 ? "level" : "wrong");
+  const meta = POETRY_GAMES[g.kind];
+  app.innerHTML = `
+  <section class="page">
+    <div class="result-box">
+      <div class="result-stars">${stars > 0 ? "⭐".repeat(stars) + "☆".repeat(3 - stars) : "💪"}</div>
+      <h2>${meta.icon} ${meta.name}${stars > 0 ? "闯关成功！" : "差一点点，再来一局"}</h2>
+      <p>答对 ${g.correct}/${total} 题，获得 🐾 ${g.pointsEarned} 分${bonus ? `（含完成奖励 +${bonus}）` : ""}</p>
+      <p>现在有 🐾 ${state.points}（${esc(titleFor(state.points))}）· 诗词已玩 ${p.games} 局</p>
+      <div class="result-actions">
+        <button type="button" class="primary-btn" data-action="poetry-game" data-kind="${g.kind}">再来一局</button>
+        <button type="button" class="ghost-btn" data-action="open-poetry">📜 回诗词小岛</button>
+        <button type="button" class="ghost-btn" data-action="go-home">🗺️ 回地图</button>
+      </div>
+    </div>
+  </section>`;
+  if (stars >= 2) particles(window.innerWidth / 2, window.innerHeight * 0.32, stars >= 3 ? 130 : 80);
+  poetryGame = null;
+}
+
 /* ================= 图鉴 ================= */
 
 function renderAlbum() {
@@ -1078,6 +1435,7 @@ function renderParent() {
           <label class="ghost-btn" style="display:inline-block">⬆️ 导入进度
             <input type="file" accept="application/json" id="import-file" style="display:none">
           </label>
+          <button type="button" class="ghost-btn" data-action="grant-pending-card">🎁 手动补发一张动物卡${(state.pendingDailyCards || 0) > 0 ? `（待补领 ${state.pendingDailyCards} 张）` : ""}</button>
           <button type="button" class="danger-btn" data-action="reset-progress">重置全部进度</button>
         </div>
         <p style="margin-top:14px">数独（六宫格 36 关 + 九宫格 81 关）在地图右下角和逻辑路线里。</p>
@@ -1178,7 +1536,7 @@ app.addEventListener("click", (event) => {
   if (!el) return;
   const action = el.dataset.action;
   switch (action) {
-    case "go-home": sound.play("tap"); session = null; stopSudokuTimer(); renderHome(); break;
+    case "go-home": sound.play("tap"); session = null; poetryGame = null; stopSudokuTimer(); window.speechSynthesis?.cancel(); renderHome(); break;
     case "open-grade": sound.play("tap"); renderRoute(Number(el.dataset.grade), viewSubject); break;
     case "locked-island":
       sound.play("wrong");
@@ -1258,6 +1616,59 @@ app.addEventListener("click", (event) => {
     case "sudoku-clear":
       if (sudoku) { const { size, level } = sudoku; startSudoku(size, level); toast("已清空，重新开始 🧹"); }
       break;
+    case "open-poetry": sound.play("tap"); poetryGame = null; renderPoetryHome(); break;
+    case "poetry-daily": sound.play("tap"); renderDailyPoem(); break;
+    case "poetry-search": sound.play("tap"); renderPoetrySearch(); break;
+    case "poetry-do-search": doPoetrySearch(document.querySelector("#poetry-q")?.value); break;
+    case "poetry-quick": doPoetrySearch(el.dataset.word); break;
+    case "poetry-result": {
+      const r = poetrySearch.results?.[Number(el.dataset.index)];
+      if (r) {
+        sound.play("tap");
+        renderPoemDetail({
+          title: r.title, author: r.author?.name || "", dynasty: r.dynasty?.name || "",
+          lines: r.content || [], note: "", back: "poetry-search",
+        });
+      }
+      break;
+    }
+    case "poetry-speak":
+      if (currentPoemView) speakPoemLines(currentPoemView.lines);
+      break;
+    case "poetry-line": {
+      const line = currentPoemView?.lines[Number(el.dataset.index)];
+      if (line) {
+        app.querySelectorAll(".poem-line").forEach((n) => n.classList.remove("lit"));
+        el.classList.add("lit", "read");
+        speak(line, "zh-CN");
+      }
+      break;
+    }
+    case "poetry-daily-done": {
+      const p = ensurePoetry();
+      if (p.dailyReadDate !== todayStr()) {
+        p.dailyReadDate = todayStr();
+        touchStudyDay();
+        addPoints(POINTS.poetryDaily, "每日一诗读完");
+        sound.play("fanfare");
+        particles(window.innerWidth / 2, window.innerHeight * 0.35, 90);
+        save();
+        renderDailyPoem();
+      }
+      break;
+    }
+    case "poetry-game": startPoetryGame(el.dataset.kind); break;
+    case "poetry-answer": answerPoetry(Number(el.dataset.index), el); break;
+    case "poetry-next":
+      if (poetryGame && poetryGame.idx + 1 < poetryGame.questions.length) {
+        poetryGame.idx += 1;
+        sound.play("tap");
+        renderPoetryQuiz();
+      } else if (poetryGame) {
+        finishPoetryGame();
+      }
+      break;
+    case "poetry-quit": poetryGame = null; renderPoetryHome(); break;
     case "claim-daily-card": claimDailyCard(); break;
     case "answer": answerQuestion(Number(el.dataset.index), el); break;
     case "next-question": nextQuestion(); break;
@@ -1286,6 +1697,15 @@ app.addEventListener("click", (event) => {
       renderParent();
       break;
     case "export-progress": exportProgress(); break;
+    case "grant-pending-card":
+      // 兜底补发：卡因跨天重置等原因丢失时，家长手动补一张，孩子回地图点「补领动物卡」爆卡。
+      if (window.confirm("补发一张待补领动物卡？孩子回到地图后点「🎁 补领动物卡」领取。")) {
+        state.pendingDailyCards = (state.pendingDailyCards || 0) + 1;
+        save();
+        toast("已补发 🎁 回地图点「补领动物卡」");
+        renderParent();
+      }
+      break;
     case "reset-progress":
       if (window.confirm("确定要重置全部进度吗？星星、积分、动物卡都会清零。")
         && window.confirm("再确认一次：真的清零吗？")) {

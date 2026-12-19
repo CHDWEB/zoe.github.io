@@ -1,0 +1,132 @@
+// 诗词纯逻辑：每日轮换、选词填空、上下句接龙、飞花令出题。
+// 不依赖 DOM，可在 node 里单测。题库以精选诗库为准，保证适龄。
+
+import { shuffle, pick, sample } from "./content/util.mjs";
+
+const PUNCT = /[，。？！、；：·…—「」『』《》〈〉""''（）()]/g;
+
+// 去标点后的纯字串（飞花令/长度比较用）。
+export function stripPunct(text) {
+  return String(text).replace(PUNCT, "").replace(/\s+/g, "");
+}
+
+// 每日一诗：按日期轮换，同一天固定一首，逐日往后走。
+export function dailyPoem(poems, dateStr) {
+  if (!poems.length) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const days = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+  const idx = ((days % poems.length) + poems.length) % poems.length;
+  return poems[idx];
+}
+
+function allLines(poems) {
+  return poems.flatMap((poem) => poem.lines.map((line, i) => ({ poem, line, index: i })));
+}
+
+// 从候选句里挑与目标长度相近、且互不相同的干扰句。
+function pickDistractorLines(candidates, target, count, rng) {
+  const targetLen = stripPunct(target).length;
+  const seen = new Set([stripPunct(target)]);
+  const pool = [];
+  for (const item of candidates) {
+    const key = stripPunct(item.line);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pool.push(item);
+  }
+  pool.sort((a, b) =>
+    Math.abs(stripPunct(a.line).length - targetLen)
+    - Math.abs(stripPunct(b.line).length - targetLen));
+  // 在长度最接近的一批里随机抽，避免每次都是同一组干扰项
+  return sample(pool.slice(0, Math.max(count * 4, count)), count, rng);
+}
+
+function makeOptions(answer, distractors, rng) {
+  return shuffle([answer, ...distractors], rng);
+}
+
+// 选词填空：抽一句挖掉一个 2 字词，四选一。
+export function makeClozeQuestion(poems, rng = Math.random) {
+  const candidates = allLines(poems).filter(({ line }) => stripPunct(line).length >= 5);
+  const { poem, line } = pick(candidates, rng);
+  const clean = stripPunct(line);
+  // 挖空位置避开首字，挖中间的 2 字词
+  const start = 1 + Math.floor(rng() * (clean.length - 3));
+  const answer = clean.slice(start, start + 2);
+  const blanked = `${clean.slice(0, start)}＿＿${clean.slice(start + 2)}`;
+  // 干扰词：其他诗句里的 2 字片段
+  const words = new Set();
+  for (const { line: other } of shuffle(allLines(poems), rng)) {
+    const c = stripPunct(other);
+    if (c.length < 4) continue;
+    const s = Math.floor(rng() * (c.length - 1));
+    const w = c.slice(s, s + 2);
+    if (w !== answer && !clean.includes(w)) words.add(w);
+    if (words.size >= 12) break;
+  }
+  const distractors = sample([...words], 3, rng);
+  return {
+    kind: "cloze",
+    prompt: `把诗句补完整：\n${blanked}`,
+    options: makeOptions(answer, distractors, rng),
+    answer,
+    explain: `完整诗句是「${line}」，出自${poem.dynasty}代${poem.author}《${poem.title}》。`,
+    poem,
+  };
+}
+
+// 上下句接龙：给上句，四选一下句。
+export function makeNextLineQuestion(poems, rng = Math.random) {
+  const pairs = poems.flatMap((poem) =>
+    poem.lines.slice(0, -1).map((line, i) => ({ poem, upper: line, lower: poem.lines[i + 1] })));
+  const { poem, upper, lower } = pick(pairs, rng);
+  const others = allLines(poems).filter(({ poem: p }) => p !== poem);
+  const distractors = pickDistractorLines(others, lower, 3, rng).map(({ line }) => line);
+  return {
+    kind: "next-line",
+    prompt: `上句：${upper}\n下句是哪一句？`,
+    options: makeOptions(lower, distractors, rng),
+    answer: lower,
+    explain: `「${upper}${lower}」出自${poem.dynasty}代${poem.author}《${poem.title}》。`,
+    poem,
+  };
+}
+
+// 飞花令：四句里选出含令字的那句。令字从题库里诗句够多的字里抽。
+export function makeFeihuaQuestion(poems, rng = Math.random, chars = null) {
+  const lines = allLines(poems);
+  const usable = (chars || []).filter(
+    (ch) => lines.filter(({ line }) => stripPunct(line).includes(ch)).length >= 3,
+  );
+  const char = usable.length ? pick(usable, rng) : "春";
+  const withChar = lines.filter(({ line }) => stripPunct(line).includes(char));
+  const withoutChar = lines.filter(({ line }) => !stripPunct(line).includes(char));
+  const correct = pick(withChar, rng);
+  const distractors = pickDistractorLines(withoutChar, correct.line, 3, rng).map(({ line }) => line);
+  return {
+    kind: "feihua",
+    char,
+    prompt: `🌸 飞花令「${char}」：哪一句诗里有「${char}」字？`,
+    options: makeOptions(correct.line, distractors, rng),
+    answer: correct.line,
+    explain: `「${correct.line}」里有「${char}」字，出自${correct.poem.dynasty}代${correct.poem.author}《${correct.poem.title}》。`,
+    poem: correct.poem,
+  };
+}
+
+// 一局 5 题（同局尽量不重复题干）。
+export function makePoetryRound(kind, poems, rng = Math.random, chars = null, count = 5) {
+  const maker = kind === "cloze" ? makeClozeQuestion
+    : kind === "next-line" ? makeNextLineQuestion
+      : (p, r) => makeFeihuaQuestion(p, r, chars);
+  const out = [];
+  const seen = new Set();
+  for (let attempt = 0; attempt < 40 && out.length < count; attempt += 1) {
+    const q = maker(poems, rng);
+    const key = `${q.prompt}::${q.answer}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(q);
+  }
+  return out;
+}

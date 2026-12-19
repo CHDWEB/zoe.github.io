@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
   starsFor, questionPoints, streakBonus, completionPoints, titleFor,
   nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
-  dailyCardReward, chestCardFor, nextUnownedCard,
+  dailyCardReward, chestCardFor, nextUnownedCard, rolloverDaily,
 } from "../src/engine.mjs";
 
 // 星级
@@ -90,6 +90,16 @@ assert.deepEqual(dailyCardReward({ ...doneDaily, freeDone: false }, fakeCards, n
   { action: "none" });
 assert.deepEqual(dailyCardReward(doneDaily, fakeCards, new Set(["c1", "c2", "c3"])),
   { action: "points", points: 50 });
+
+// 跨天结转：昨天完成未领卡 -> 结转一张；已领/未完成/同日 -> 不结转
+const yesterdayDone = { date: "2026-12-18", newDone: true, reviewDone: true, freeDone: true, rewarded: true, cardClaimed: false };
+const rolled = rolloverDaily(yesterdayDone, "2026-12-19");
+assert.equal(rolled.carriedCard, true);
+assert.deepEqual(rolled.daily, { date: "2026-12-19", newDone: false, reviewDone: false, freeDone: false, rewarded: false, cardClaimed: false });
+assert.equal(rolloverDaily({ ...yesterdayDone, cardClaimed: true }, "2026-12-19").carriedCard, false);
+assert.equal(rolloverDaily({ ...yesterdayDone, freeDone: false }, "2026-12-19").carriedCard, false);
+assert.equal(rolloverDaily(yesterdayDone, "2026-12-18").carriedCard, false);
+assert.equal(rolloverDaily({ date: "", newDone: true, reviewDone: true, freeDone: true }, "2026-12-19").carriedCard, false);
 
 // 宝箱发卡：原卡在 -> 原卡；原卡被今日任务拿走 -> 下一张；全集齐 -> null
 assert.equal(chestCardFor("c2", fakeCards, new Set(["c1"])), "c2");
