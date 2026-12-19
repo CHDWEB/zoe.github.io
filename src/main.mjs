@@ -9,7 +9,7 @@ import {
 } from "./sudoku.mjs";
 import { createSoundController } from "./sound.mjs";
 import { POEMS, FAMOUS_POEMS, FEIHUA_CHARS } from "./content/poetry-data.mjs";
-import { dailyPoem, makePoetryRound, searchLocalPoems, rankPoetryResults } from "./poetry.mjs";
+import { dailyPoem, makePoetryRound, searchLocalPoems, rankPoetryResults, dedupeSimilarPoems } from "./poetry.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
 const app = document.querySelector("#app");
@@ -1205,7 +1205,7 @@ async function doPoetrySearch(raw) {
     }
   }
   const seen = new Set(local.map((r) => `${r.title}|${r.author.name}`));
-  const merged = [...local, ...remote.filter((r) => !seen.has(`${r.title}|${r.author?.name || ""}`))].slice(0, 20);
+  const merged = dedupeSimilarPoems([...local, ...remote.filter((r) => !seen.has(`${r.title}|${r.author?.name || ""}`))]).slice(0, 20);
   if (merged.length) {
     poetrySearch = { query: q, results: merged, error: "" };
     sound.play("pop");

@@ -43,10 +43,38 @@ export function rankPoetryResults(results, q) {
     if ((r.content || []).some((l) => l.includes(query))) return 3;
     return 4;
   };
-  return [...byKey.values()]
+  return dedupeSimilarPoems([...byKey.values()]
     .map(({ r }, i) => ({ r, i, s: score(r) }))
     .sort((a, b) => a.s - b.s || a.i - b.i)
-    .map(({ r }) => r);
+    .map(({ r }) => r));
+}
+
+// 近重复去重：在线库合并了多个来源，同一首诗常以异文版本重复出现
+// （如《别董大》「千里黄云」与一作「十里黄云」）。同作者且正文高度
+// 重合（去标点后相同行占多数，或首行仅差 1–2 字）只保留先出现的一首，
+// 调用方把本地精选/标题完全匹配排在前面，即可留下正确版本。
+export function dedupeSimilarPoems(list) {
+  const kept = [];
+  for (const r of list || []) {
+    if (!r || !r.title) continue;
+    const lines = (r.content || []).map(stripPunct).filter(Boolean);
+    const dup = kept.some((k) => {
+      if ((k.author?.name || "") !== (r.author?.name || "")) return false;
+      const kLines = (k.content || []).map(stripPunct).filter(Boolean);
+      if (!lines.length || !kLines.length) return false;
+      const same = lines.filter((l) => kLines.includes(l)).length;
+      if (same >= Math.ceil(Math.min(lines.length, kLines.length) * 0.6)) return true;
+      const a = lines[0]; const b = kLines[0];
+      if (a.length === b.length) {
+        let diff = 0;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff++;
+        if (diff <= 2) return true;
+      }
+      return false;
+    });
+    if (!dup) kept.push(r);
+  }
+  return kept;
 }
 
 // 每日一诗：按日期轮换，同一天固定一首，逐日往后走。
