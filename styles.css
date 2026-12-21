@@ -463,27 +463,82 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
 
 /* ---------- 互动探索 ---------- */
 .route-node.explore { border-color: #26a69a; background: #e6f7f4; border-radius: 26px; }
-.explore-page { background: linear-gradient(#e6f7f4, #fdf6e3); }
+.explore-page {
+  background:
+    radial-gradient(1100px 520px at 85% -10%, rgba(255, 213, 110, .45), transparent 60%),
+    radial-gradient(900px 560px at -10% 110%, rgba(105, 205, 190, .4), transparent 60%),
+    linear-gradient(160deg, #dff5f0, #fdf6e3);
+}
 .explore-guide { font-size: 21px; font-weight: 700; color: #37505c; margin: 2px 0 14px; }
 .explore-stage {
-  background: #fff; border: 3px solid #bfe3dc; border-radius: 26px;
-  padding: 22px 26px; box-shadow: 0 6px 18px rgba(38,166,154,.14);
+  background: rgba(255, 255, 255, .66);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+  border: 1.5px solid rgba(255, 255, 255, .85);
+  border-radius: 30px;
+  padding: 22px 26px;
+  box-shadow: 0 18px 44px rgba(23, 84, 76, .16), 0 3px 10px rgba(23, 84, 76, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .9);
 }
-.explore-svg { width: 100%; height: auto; display: block; touch-action: none; border-radius: 24px; }
+#explore-stage.stage-enter { animation: stage-in .55s cubic-bezier(.22, 1.2, .36, 1) both; }
+@keyframes stage-in {
+  from { opacity: 0; transform: translateY(18px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.explore-svg {
+  width: 100%; height: auto; display: block; touch-action: none; border-radius: 24px;
+  box-shadow: 0 10px 28px rgba(23, 84, 76, .2), inset 0 0 0 1px rgba(255, 255, 255, .5);
+  cursor: grab;
+}
+.explore-svg:active { cursor: grabbing; }
+/* 可拖元素：CSS transform 由 JS 逐帧驱动，GPU 合成不重排 */
+.explore-draggable {
+  transform-box: view-box; transform-origin: 0 0; will-change: transform;
+}
+.sun-glow, .earth-glow { transition: opacity .25s ease; }
+.sun-rays {
+  transform-box: fill-box; transform-origin: center;
+  animation: rays-spin 26s linear infinite;
+}
+@keyframes rays-spin { to { transform: rotate(360deg); } }
+.snap-ring { transform-box: fill-box; transform-origin: center; }
+.snap-ring.snap-pulse { animation: snap-pulse .45s cubic-bezier(.22, 1.4, .36, 1); }
+@keyframes snap-pulse {
+  0% { opacity: .95; transform: scale(.72); }
+  100% { opacity: 0; transform: scale(1.22); }
+}
+#season-bg { transition: fill .8s ease; }
 .explore-observe {
-  margin: 16px 0 0; background: #e8f7e9; border: 2px solid #a5d6a7; border-radius: 16px;
-  padding: 13px 18px; font-size: 20px; font-weight: 700; color: #2e5b34; line-height: 1.55;
+  margin: 16px 0 0; border-radius: 18px; padding: 13px 18px;
+  background: rgba(232, 247, 233, .72);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+  border: 1.5px solid rgba(129, 199, 132, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85), 0 6px 16px rgba(46, 91, 52, .1);
+  font-size: 20px; font-weight: 700; color: #2e5b34; line-height: 1.55;
+}
+.explore-observe.observe-in { animation: observe-in .4s ease both; }
+@keyframes observe-in {
+  from { opacity: .25; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
 }
 .explore-tip { margin: 10px 2px 0; color: #607d8b; font-size: 16px; }
 .explore-task {
-  margin-top: 16px; background: #fff8e1; border: 3px solid #ffd54f; border-radius: 22px;
-  padding: 16px 22px; display: flex; align-items: center; gap: 18px;
+  margin-top: 16px; border-radius: 24px; padding: 16px 22px;
+  display: flex; align-items: center; gap: 18px;
+  background: rgba(255, 248, 225, .72);
+  -webkit-backdrop-filter: blur(12px) saturate(1.45);
+  backdrop-filter: blur(12px) saturate(1.45);
+  border: 1.5px solid rgba(255, 213, 79, .8);
+  box-shadow: 0 12px 30px rgba(160, 110, 0, .14), inset 0 1px 0 rgba(255, 255, 255, .9);
 }
 .explore-task p { margin: 0; font-size: 22px; font-weight: 800; color: #5c3a00; line-height: 1.5; }
 .explore-task-dots { display: flex; gap: 8px; flex: none; }
 .explore-dot {
   width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
-  background: #fff; border: 3px solid #d7ccc8; font-size: 18px; font-weight: 800; color: #8d6e63;
+  background: rgba(255, 255, 255, .85); border: 3px solid #d7ccc8;
+  font-size: 18px; font-weight: 800; color: #8d6e63;
+  box-shadow: 0 3px 8px rgba(92, 58, 0, .12);
 }
 .explore-dot.now { border-color: #ffb52e; background: #ffe9b8; color: #5c3a00; animation: breathe 2s ease-in-out infinite; }
 .explore-dot.done { border-color: #81c784; background: #e8f7e9; }
@@ -491,37 +546,100 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
 .explore-finish h2 { font-size: 34px; margin: 10px 0; }
 .explore-finish p { font-size: 21px; color: #455a64; }
 
-/* 分数条 */
+/* 分数条：涂色是 scaleX 的填充层（GPU），格线浮在上面，把手跟随填充边缘 */
 .frac-row { margin-bottom: 22px; }
 .frac-label { font-size: 20px; font-weight: 800; color: #37505c; margin-bottom: 8px; }
-.frac-value { margin-left: 12px; font-size: 27px; color: #0b7a6e; }
+.frac-value { margin-left: 12px; font-size: 27px; color: #0b7a6e; display: inline-block; }
+.frac-value.value-pop { animation: value-pop .38s cubic-bezier(.22, 1.6, .36, 1); }
+@keyframes value-pop { 40% { transform: scale(1.28); } }
+.frac-lock { margin-left: 12px; font-size: 16px; color: #90a4ae; font-weight: 700; }
 .frac-bar {
-  display: flex; height: 64px; border: 4px solid #26a69a; border-radius: 16px;
+  position: relative; height: 64px; border: 4px solid #26a69a; border-radius: 18px;
   overflow: hidden; background: #f4fbfa; touch-action: none; cursor: grab;
+  box-shadow: inset 0 3px 10px rgba(11, 122, 110, .14), 0 6px 16px rgba(23, 84, 76, .12);
+  transition: box-shadow .25s ease, transform .25s cubic-bezier(.22, 1.2, .36, 1);
+}
+.frac-bar.grabbing {
+  cursor: grabbing; transform: scale(1.012);
+  box-shadow: inset 0 3px 10px rgba(11, 122, 110, .14),
+    0 12px 30px rgba(38, 166, 154, .35), 0 0 0 5px rgba(105, 205, 190, .35);
 }
 .frac-bar.locked { border-color: #90a4ae; cursor: default; }
-.frac-cell { flex: 1; border-right: 2px solid #bfe3dc; transition: background .18s ease; }
+.frac-fill {
+  position: absolute; inset: 0; transform-origin: left center; will-change: transform;
+  background: linear-gradient(180deg, #5fd0c2, #26a69a 55%, #1d8a7d);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .55);
+}
+.frac-cells { position: absolute; inset: 0; display: flex; }
+.frac-cell { flex: 1; border-right: 2px solid rgba(11, 122, 110, .28); }
 .frac-cell:last-child { border-right: none; }
-.frac-cell.filled { background: linear-gradient(#4db6ac, #26a69a); }
+.frac-handle {
+  position: absolute; left: 0; top: 50%; width: 34px; height: 34px; margin-left: -17px;
+  border-radius: 50%; pointer-events: none; will-change: transform;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d9f2ec 60%, #a9ddd2);
+  border: 3px solid #0b7a6e;
+  box-shadow: 0 5px 14px rgba(11, 122, 110, .4), inset 0 1px 0 #fff;
+  transition: opacity .25s ease;
+}
+.frac-bar.grabbing .frac-handle {
+  box-shadow: 0 8px 22px rgba(11, 122, 110, .55), 0 0 0 7px rgba(105, 205, 190, .35);
+}
 .frac-controls { display: flex; gap: 34px; margin-top: 10px; font-size: 19px; font-weight: 700; color: #455a64; flex-wrap: wrap; }
 .frac-stepper { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; }
 .frac-stepper b { min-width: 26px; text-align: center; font-size: 22px; }
 .frac-btn {
   width: 46px; height: 46px; border-radius: 50%; border: 3px solid #26a69a;
-  background: #fff; color: #0b7a6e; font-size: 25px; font-weight: 800; line-height: 1;
+  background: rgba(255, 255, 255, .9); color: #0b7a6e;
+  font-size: 25px; font-weight: 800; line-height: 1;
+  box-shadow: 0 4px 10px rgba(23, 84, 76, .16), inset 0 1px 0 #fff;
+  transition: transform .18s cubic-bezier(.22, 1.4, .36, 1), background .18s ease;
 }
-.frac-btn:active { transform: scale(.94); background: #e6f7f4; }
+.frac-btn:active { transform: scale(.9); background: #e6f7f4; }
 .frac-btn:disabled { opacity: .35; }
 
-/* 滑杆行（影子/四季） */
+/* 滑杆行（影子/四季）：大拇指 + 已走过轨道填充，--fill 由 JS 逐帧同步 */
 .explore-slider-row {
   display: flex; align-items: center; gap: 16px; margin-top: 16px;
   font-size: 18px; font-weight: 700; color: #455a64;
 }
-.explore-slider-row input[type="range"] { flex: 1; height: 44px; accent-color: #26a69a; cursor: pointer; }
-.explore-clock { font-size: 21px; color: #0b7a6e; white-space: nowrap; }
+.explore-slider-row input[type="range"] {
+  flex: 1; height: 44px; cursor: pointer; background: transparent;
+  -webkit-appearance: none; appearance: none; touch-action: none;
+}
+.explore-slider-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 12px; border-radius: 999px;
+  background: linear-gradient(90deg, #26a69a var(--fill, 0%), rgba(38, 166, 154, .22) var(--fill, 0%));
+  box-shadow: inset 0 2px 5px rgba(11, 122, 110, .25);
+}
+.explore-slider-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 38px; height: 38px; margin-top: -13px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d9f2ec 60%, #a9ddd2);
+  border: 3px solid #0b7a6e;
+  box-shadow: 0 6px 16px rgba(11, 122, 110, .4), inset 0 1px 0 #fff;
+  transition: transform .2s cubic-bezier(.22, 1.4, .36, 1), box-shadow .2s ease;
+}
+.explore-slider-row input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 10px 24px rgba(11, 122, 110, .5), 0 0 0 8px rgba(105, 205, 190, .35);
+}
+.explore-slider-row input[type="range"]::-moz-range-track {
+  height: 12px; border-radius: 999px; background: rgba(38, 166, 154, .22);
+}
+.explore-slider-row input[type="range"]::-moz-range-progress {
+  height: 12px; border-radius: 999px; background: #26a69a;
+}
+.explore-slider-row input[type="range"]::-moz-range-thumb {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d9f2ec 60%, #a9ddd2);
+  border: 3px solid #0b7a6e; box-shadow: 0 6px 16px rgba(11, 122, 110, .4);
+}
+.explore-clock { font-size: 21px; color: #0b7a6e; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
   .explore-dot.now { animation: none; }
-  .frac-cell { transition: none; }
+  .sun-rays { animation: none; }
+  #explore-stage.stage-enter, .explore-observe.observe-in,
+  .frac-value.value-pop, .snap-ring.snap-pulse { animation: none; }
+  .frac-bar, .frac-btn, .sun-glow, .earth-glow, #season-bg { transition: none; }
 }
