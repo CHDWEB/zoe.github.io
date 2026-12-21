@@ -7,6 +7,7 @@ import { GRADE3_NODES } from "./grade3.mjs";
 import { GRADE4_NODES } from "./grade4.mjs";
 import { GRADE5_NODES } from "./grade5.mjs";
 import { GRADE6_NODES } from "./grade6.mjs";
+import { EXPLORE_NODES } from "./explore-nodes.mjs";
 import { ANIMAL_CARDS } from "./cards.mjs";
 import { EXTRA_CARDS } from "./cards-extra.mjs";
 import { assignChests } from "../engine.mjs";
@@ -26,6 +27,16 @@ const ALL = [
   ...BIO_NODES, ...GEO_NODES, ...LOGIC_NODES, ...OLYMPIAD_NODES,
   ...GRADE3_NODES, ...GRADE4_NODES, ...GRADE5_NODES, ...GRADE6_NODES,
 ];
+// 互动探索节点插入对应知识点附近（路线内顺序即插入顺序）
+const EXPLORE_AFTER = {
+  "g3-math-explore-fraction": "g3-math-15", // 分数的简单加减法之后
+  "g3-bio-explore-shadow": "g3-bio-14",     // 三年级生物路线末尾
+  "g6-geo-explore-seasons": "g6-geo-06",    // 地球公转与四季之后
+};
+for (const exploreNode of EXPLORE_NODES) {
+  const anchor = ALL.findIndex((n) => n.id === EXPLORE_AFTER[exploreNode.id]);
+  ALL.splice(anchor + 1, 0, exploreNode);
+}
 
 // 卡序：普通 -> 稀有 -> 闪卡，越往后宝箱开出的卡越珍贵。
 // 原 48 张排在前面保持原有宝箱绑定不变，新 48 张接在后面。
@@ -47,14 +58,14 @@ export const SEMESTER_SPLIT = {
   "g1-geo": 5, "g1-logic": 7, "g1-olympiad": 6,
   "g2-chinese": 18, "g2-math": 16, "g2-english": 12, "g2-bio": 8,
   "g2-geo": 7, "g2-logic": 8, "g2-olympiad": 8,
-  "g3-chinese": 17, "g3-math": 15, "g3-english": 11, "g3-bio": 7,
+  "g3-chinese": 17, "g3-math": 16, "g3-english": 11, "g3-bio": 7, // g3-math 含分数探索节点
   "g3-geo": 6, "g3-logic": 7, "g3-olympiad": 7,
   "g4-chinese": 17, "g4-math": 15, "g4-english": 11, "g4-bio": 7,
   "g4-geo": 6, "g4-logic": 7, "g4-olympiad": 7,
   "g5-chinese": 17, "g5-math": 15, "g5-english": 11, "g5-bio": 7,
   "g5-geo": 6, "g5-logic": 7, "g5-olympiad": 7,
   "g6-chinese": 17, "g6-math": 15, "g6-english": 11, "g6-bio": 7,
-  "g6-geo": 6, "g6-logic": 7, "g6-olympiad": 7,
+  "g6-geo": 7, "g6-logic": 7, "g6-olympiad": 7, // g6-geo 含四季探索节点
 };
 
 // 路线：年级 × 科目
@@ -72,10 +83,13 @@ for (const grade of [1, 2, 3, 4, 5, 6]) {
 // 宝箱分配：一二年级保持原 48 个宝箱与原卡绑定不变（老进度不受影响），
 // 三至六年级再分配 48 个宝箱对应新增 48 张卡。
 const chestMap = new Map();
-for (const [nodeId, idx] of assignChests(ROUTES.filter((r) => r.grade <= 2), ANIMAL_CARDS.length)) {
+// 探索节点不参与宝箱分配，保证原有宝箱与卡绑定不变
+const chestRoutes = (grades) => ROUTES.filter((r) => grades(r.grade))
+  .map((r) => ({ ...r, nodes: r.nodes.filter((n) => !n.explore) }));
+for (const [nodeId, idx] of assignChests(chestRoutes((g) => g <= 2), ANIMAL_CARDS.length)) {
   chestMap.set(nodeId, idx);
 }
-for (const [nodeId, idx] of assignChests(ROUTES.filter((r) => r.grade >= 3), EXTRA_CARDS.length)) {
+for (const [nodeId, idx] of assignChests(chestRoutes((g) => g >= 3), EXTRA_CARDS.length)) {
   chestMap.set(nodeId, ANIMAL_CARDS.length + idx);
 }
 for (const route of ROUTES) {

@@ -15,6 +15,10 @@ import { dailyPoem, makePoetryRound, searchLocalPoems, rankPoetryResults, dedupe
 import { DAILY_WENYAN, DUANJU_POOL, SHICI_POOL, FANYI_POOL } from "./content/wenyan-data.mjs";
 import { WENYAN_FAMOUS, FAMOUS_TRANSLATIONS } from "./content/wenyan-famous.mjs";
 import { dailyWenyan, makeWenyanRound } from "./wenyan.mjs";
+import {
+  compareFraction, fractionEqual, fractionTaskDone, shadowForHour, shadowTaskDone,
+  seasonInfo, seasonTaskDone, EXPLORE_TASKS_PER_NODE, EXPLORE_POINTS_FIRST, EXPLORE_POINTS_REPEAT,
+} from "./explore.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
 const app = document.querySelector("#app");
@@ -138,6 +142,7 @@ function unlitCards() {
   return CARDS.filter((c) => state.cards[c.id] && !state.cards[c.id].lit);
 }
 function nodeUnlocked(node) {
+  if (node.explore) return true; // 探索节点自由进入，不设解锁门槛
   if (state.stars[node.id]) return true;
   if (node.indexInRoute === 0) return true;
   const route = routeOf(node.grade, node.subject);
@@ -482,7 +487,7 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
       <div style="flex:1">
         <div class="route-tools">
           ${cur ? `<button type="button" class="ghost-btn" data-action="placement" data-node="${cur.id}">⚡ 定级挑战（最多跳三关）</button>` : ""}
-          <span class="hint-text">岛上分上下两段：上段是上学期课程，下段是${downLabel}课程，顺序连着解锁。🎁 是宝箱关，通关能爆动物卡。</span>
+          <span class="hint-text">岛上分上下两段：上段是上学期课程，下段是${downLabel}课程，顺序连着解锁。🎁 是宝箱关，通关能爆动物卡；🔬 是探索关，动手玩一玩就能通关。</span>
         </div>
         <div class="route-path" style="height:${height}px">
           <svg viewBox="0 0 100 ${height}" preserveAspectRatio="none" aria-hidden="true">
@@ -497,13 +502,13 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
             const cardOwned = node.cardId && state.cards[node.cardId];
             return `
             <button type="button"
-              class="route-node ${node.chest ? "chest" : ""} ${isCurrent ? "current" : ""} ${unlocked ? "" : "locked"}"
+              class="route-node ${node.chest ? "chest" : ""} ${node.explore ? "explore" : ""} ${isCurrent ? "current" : ""} ${unlocked ? "" : "locked"}"
               style="left:${x}%;top:${y}px"
               data-action="${unlocked ? "start-node" : "locked-node"}" data-node="${node.id}"
               aria-label="${esc(node.title)}">
               ${node.chest ? `<span class="chest-mark">${cardOwned ? "🃏" : "🎁"}</span>` : ""}
               <span class="node-title">${unlocked ? esc(node.title) : "🔒"}</span>
-              <span class="node-stars">${stars ? starText(stars) : (unlocked ? node.section : "")}</span>
+              <span class="node-stars">${stars ? starText(stars) : node.explore ? "🔬 探索" : (unlocked ? node.section : "")}</span>
             </button>`;
           }).join("")}
         </div>
@@ -521,6 +526,7 @@ let session = null;
 function startNode(nodeId, purpose = "free") {
   const node = NODE_BY_ID.get(nodeId);
   if (!node) return;
+  if (node.explore) { startExplore(node, purpose); return; }
   const questions = node.questions(Math.random);
   session = {
     type: "node", node, questions, idx: 0, correct: 0, streak: 0,
@@ -834,6 +840,394 @@ function renderResult({ stars, title, lines, backToRoute, grade, subject, cardId
   </section>`;
   if (stars >= 2) particles(window.innerWidth / 2, window.innerHeight * 0.32, stars >= 3 ? 130 : 80);
 }
+
+/* ================= 互动探索（分数条 / 影子与太阳 / 地球四季） ================= */
+// 动手玩懂再答题：拖动操作 + 观察讲解 + 引导任务，全部完成给星星/爪印币。
+// 图形全部 CSS/SVG/emoji 原创绘制；纯逻辑在 explore.mjs。
+
+const EXPLORE_META = {
+  fraction: {
+    title: "🔬 探索：分数条",
+    guide: "拖一拖、点一点，看看分数条涂色部分有多长——一样长的分数，大小就相等！",
+    tasks: [
+      "任务 1：把第二条调成和第一条（1/2）一样长，但写法要不一样哦",
+      "任务 2：把第二条调得比第一条（3/4）更长",
+      "任务 3：把两条都调成一整条（等于 1）",
+    ],
+  },
+  shadow: {
+    title: "🔬 探索：影子与太阳",
+    guide: "拖动太阳从清晨走到傍晚，看看小树的影子方向和长短怎么变。",
+    tasks: [
+      "任务 1：把太阳拖到影子最短的时候",
+      "任务 2：让影子指向东边",
+      "任务 3：让影子变得很长很长（超过树高两倍半）",
+    ],
+  },
+  seasons: {
+    title: "🔬 探索：地球四季",
+    guide: "拖动地球绕太阳转一圈。注意看：地轴一直斜着，方向不变，北半球的季节却在变。",
+    tasks: [
+      "任务 1：把地球转到北半球是夏天的位置",
+      "任务 2：把地球转到北半球是冬天的位置",
+      "任务 3：转到太阳直射赤道的时候（春分或秋分）",
+    ],
+  },
+};
+
+let explore = null;
+
+function startExplore(node, purpose = "free") {
+  explore = {
+    node, kind: node.explore, purpose,
+    taskIdx: 0, finished: false,
+    previousStars: state.stars[node.id] || 0,
+    fraction: { a: { n: 1, d: 2 }, b: { n: 1, d: 4 } },
+    hour: 8,
+    month: 1,
+  };
+  sound.play("tap");
+  renderExplore();
+}
+
+function exploreTaskReset() {
+  if (!explore) return;
+  if (explore.kind === "fraction") {
+    if (explore.taskIdx === 0) explore.fraction = { a: { n: 1, d: 2 }, b: { n: 1, d: 4 } };
+    if (explore.taskIdx === 1) explore.fraction = { a: { n: 3, d: 4 }, b: { n: 1, d: 2 } };
+    if (explore.taskIdx === 2) explore.fraction = { a: { n: 1, d: 2 }, b: { n: 2, d: 4 } };
+  } else if (explore.kind === "shadow") {
+    explore.hour = [8, 9, 12][explore.taskIdx] ?? 9;
+  } else if (explore.kind === "seasons") {
+    explore.month = [1, 7, 7][explore.taskIdx] ?? 1;
+  }
+}
+
+function exploreCurrentDone() {
+  if (!explore || explore.finished) return false;
+  if (explore.kind === "fraction") {
+    return fractionTaskDone(explore.taskIdx, explore.fraction.a, explore.fraction.b);
+  }
+  if (explore.kind === "shadow") return shadowTaskDone(explore.taskIdx, explore.hour);
+  return seasonTaskDone(explore.taskIdx, explore.month);
+}
+
+// 每次操作后调用：任务达成则庆祝并进入下一任务，全部完成则结算。
+function exploreAfterChange(fromSlider = false) {
+  if (!explore || explore.finished) return;
+  if (!exploreCurrentDone()) {
+    if (fromSlider) updateExploreVisual();
+    else renderExploreStage();
+    return;
+  }
+  sound.play("correct");
+  particles(window.innerWidth / 2, window.innerHeight * 0.3, 60);
+  if (explore.taskIdx >= EXPLORE_TASKS_PER_NODE - 1) {
+    finishExplore();
+    return;
+  }
+  toast(`任务 ${explore.taskIdx + 1} 完成！🎉`);
+  explore.taskIdx += 1;
+  exploreTaskReset();
+  renderExplore();
+}
+
+function finishExplore() {
+  const node = explore.node;
+  const firstPass = explore.previousStars === 0;
+  const points = firstPass ? EXPLORE_POINTS_FIRST : EXPLORE_POINTS_REPEAT;
+  explore.finished = true;
+  explore.earnedPoints = points;
+  state.stars[node.id] = 3;
+  state.points += points;
+  if (firstPass) state.daily.newDone = true;
+  if (explore.purpose === "free" || !firstPass) state.daily.freeDone = true;
+  touchStudyDay();
+  checkDailyReward();
+  save();
+  sound.play("fanfare");
+  renderExplore();
+  particles(window.innerWidth / 2, window.innerHeight * 0.32, 120);
+}
+
+function fractionBarHtml(label, f, barKey, locked) {
+  const cells = Array.from({ length: f.d }, (_, i) =>
+    `<span class="frac-cell ${i < f.n ? "filled" : ""}"></span>`).join("");
+  const stepper = (field, value) => `
+    <span class="frac-stepper">
+      <button type="button" class="frac-btn" data-action="explore-frac" data-bar="${barKey}" data-field="${field}" data-delta="-1" ${locked ? "disabled" : ""}>−</button>
+      <b>${value}</b>
+      <button type="button" class="frac-btn" data-action="explore-frac" data-bar="${barKey}" data-field="${field}" data-delta="1" ${locked ? "disabled" : ""}>＋</button>
+    </span>`;
+  return `
+  <div class="frac-row">
+    <div class="frac-label">${label}<span class="frac-value">${f.n}/${f.d}</span></div>
+    <div class="frac-bar ${locked ? "locked" : ""}" data-frac-bar="${barKey}" role="slider"
+      aria-label="${label} ${f.n} 分之 ${f.d}">${cells}</div>
+    <div class="frac-controls">
+      <span>分子 ${stepper("n", f.n)}</span>
+      <span>分母 ${stepper("d", f.d)}</span>
+    </div>
+  </div>`;
+}
+
+function exploreStageHtml() {
+  if (explore.kind === "fraction") {
+    const { a, b } = explore.fraction;
+    const cmp = compareFraction(a, b);
+    const observe = fractionEqual(a, b)
+      ? `两条一样长！${a.n}/${a.d} = ${b.n}/${b.d}，分子分母同时乘或除以同一个数，分数大小不变。`
+      : cmp > 0
+        ? `第一条更长：${a.n}/${a.d} > ${b.n}/${b.d}。涂色部分越长，分数越大。`
+        : `第二条更长：${b.n}/${b.d} > ${a.n}/${a.d}。涂色部分越长，分数越大。`;
+    return `
+    <div class="explore-stage fraction-stage">
+      ${fractionBarHtml("第一条", a, "a", explore.taskIdx < 2)}
+      ${fractionBarHtml("第二条", b, "b", false)}
+      <p class="explore-observe">👀 ${observe}</p>
+      <p class="explore-tip">小提示：直接在第二条上拖动也能改变涂色格数。</p>
+    </div>`;
+  }
+  if (explore.kind === "shadow") {
+    const s = shadowForHour(explore.hour);
+    const t = (s.hour - 6) / 12;
+    const sunX = 60 + t * 680;
+    const sunY = 300 - Math.sin(t * Math.PI) * 230;
+    const treeX = 400;
+    const treeTopY = 215;
+    const groundY = 330;
+    const shadowLen = Math.min(320, s.lengthRatio * 105);
+    const shadowDir = s.direction === "西" ? -1 : s.direction === "东" ? 1 : 0.25;
+    const shadowEndX = treeX + shadowDir * shadowLen;
+    const observe = `现在是${s.period} ${s.timeLabel}，太阳高度约 ${Math.round(s.altitudeDeg)}°，`
+      + `影子指向${s.direction}边，长度约是树高的 ${s.lengthRatio.toFixed(1)} 倍。`
+      + (s.hour >= 11 && s.hour <= 13 ? "正午太阳最高，影子最短！" : "太阳越低，影子越长。");
+    return `
+    <div class="explore-stage">
+      <svg class="explore-svg" id="shadow-svg" viewBox="0 0 800 380" role="img" aria-label="太阳与影子">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#bfe6ff"/><stop offset="1" stop-color="#fff6d8"/>
+          </linearGradient>
+        </defs>
+        <rect width="800" height="380" fill="url(#sky)" rx="24"/>
+        <path d="M 60 300 Q 400 -40 740 300" fill="none" stroke="#ffd968" stroke-width="4" stroke-dasharray="2 12" stroke-linecap="round"/>
+        <rect y="${groundY}" width="800" height="50" fill="#b7d8a8"/>
+        <polygon points="${treeX - 14},${groundY} ${treeX + 14},${groundY} ${shadowEndX + 20},${groundY + 16} ${shadowEndX - 20},${groundY + 16}" fill="rgba(70,90,110,.45)"/>
+        <rect x="${treeX - 9}" y="270" width="18" height="62" rx="7" fill="#8d5a2b"/>
+        <circle cx="${treeX}" cy="${treeTopY}" r="58" fill="#4caf50"/>
+        <circle cx="${treeX - 42}" cy="${treeTopY + 28}" r="38" fill="#66bb6a"/>
+        <circle cx="${treeX + 42}" cy="${treeTopY + 28}" r="38" fill="#388e3c"/>
+        <text x="${treeX}" y="${treeTopY + 12}" font-size="42" text-anchor="middle">🌳</text>
+        <g id="shadow-sun" style="cursor:grab">
+          <circle cx="${sunX}" cy="${sunY}" r="46" fill="rgba(255,205,60,.35)"/>
+          <circle cx="${sunX}" cy="${sunY}" r="31" fill="#ffcf3f" stroke="#f2a007" stroke-width="4"/>
+          <text x="${sunX}" y="${sunY + 11}" font-size="32" text-anchor="middle">☀️</text>
+        </g>
+        <text x="70" y="362" font-size="22" font-weight="700" fill="#33691e">⬅ 西</text>
+        <text x="690" y="362" font-size="22" font-weight="700" fill="#33691e">东 ➡</text>
+      </svg>
+      <div class="explore-slider-row">
+        <span>🌅 6:00</span>
+        <input id="shadow-range" type="range" min="6" max="18" step="0.25" value="${s.hour}" aria-label="时刻">
+        <span>18:00 🌇</span>
+        <b class="explore-clock">${s.period} ${s.timeLabel}</b>
+      </div>
+      <p class="explore-observe">👀 ${observe}</p>
+      <p class="explore-tip">小提示：直接拖动太阳，或者拉下面的滑杆。</p>
+    </div>`;
+  }
+  // 地球四季
+  const info = seasonInfo(explore.month);
+  const angle = ((explore.month - 6) / 12) * Math.PI * 2; // 6 月在轨道左侧（北半球向阳）
+  const cx = 400; const cy = 195; const rx = 300; const ry = 138;
+  const earthX = cx + Math.cos(angle) * rx;
+  const earthY = cy + Math.sin(angle) * ry;
+  const tilt = 23.5;
+  const axisLen = 62;
+  const ax = Math.sin((tilt * Math.PI) / 180) * axisLen;
+  const ay = Math.cos((tilt * Math.PI) / 180) * axisLen;
+  const seasonEmoji = { 春: "🌸", 夏: "☀️", 秋: "🍂", 冬: "❄️" }[info.season];
+  const observe = `${Math.round(explore.month)} 月，太阳直射${info.point}（纬度约 ${Math.round(info.subsolarLat)}°），`
+    + `北半球是${info.season}天${seasonEmoji}，南半球正好相反。地轴一直倾斜 23.5°、方向不变。`;
+  return `
+  <div class="explore-stage">
+    <svg class="explore-svg" id="season-svg" viewBox="0 0 800 390" role="img" aria-label="地球公转与四季">
+      <rect width="800" height="390" fill="#102a4c" rx="24"/>
+      ${Array.from({ length: 36 }, (_, i) => `<circle cx="${(i * 137) % 800}" cy="${(i * 89) % 390}" r="${1 + (i % 3)}" fill="rgba(255,255,255,.75)"/>`).join("")}
+      <ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
+      <circle cx="${cx}" cy="${cy}" r="52" fill="rgba(255,205,60,.3)"/>
+      <circle cx="${cx}" cy="${cy}" r="36" fill="#ffcf3f" stroke="#f2a007" stroke-width="4"/>
+      <text x="${cx}" y="${cy + 12}" font-size="34" text-anchor="middle">☀️</text>
+      <line x1="${cx}" y1="${cy}" x2="${earthX}" y2="${earthY}" stroke="rgba(255,217,104,.65)" stroke-width="3" stroke-dasharray="6 7"/>
+      <g id="season-earth" style="cursor:grab">
+        <circle cx="${earthX}" cy="${earthY}" r="42" fill="rgba(120,200,255,.25)"/>
+        <circle cx="${earthX}" cy="${earthY}" r="30" fill="#4a90d9" stroke="#bfe6ff" stroke-width="3"/>
+        <path d="M ${earthX - 30} ${earthY} A 30 30 0 0 1 ${earthX + 30} ${earthY}" fill="rgba(255,255,255,.28)"/>
+        <line x1="${earthX - ax}" y1="${earthY + ay}" x2="${earthX + ax}" y2="${earthY - ay}" stroke="#ffe082" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="${earthX + ax}" cy="${earthY - ay}" r="6" fill="#ffe082"/>
+        <text x="${earthX + ax + 12}" y="${earthY - ay + 4}" font-size="17" font-weight="800" fill="#ffe082">北极</text>
+        <text x="${earthX}" y="${earthY + 11}" font-size="30" text-anchor="middle">🌍</text>
+      </g>
+      <text x="400" y="34" font-size="20" font-weight="700" fill="#dbeafe" text-anchor="middle">地轴倾斜 23.5°，方向一直不变</text>
+    </svg>
+    <div class="explore-slider-row">
+      <span>1 月</span>
+      <input id="season-range" type="range" min="1" max="12" step="0.25" value="${explore.month}" aria-label="月份">
+      <span>12 月</span>
+      <b class="explore-clock">${Math.round(explore.month)} 月 · 北半球${info.season}天 ${seasonEmoji}</b>
+    </div>
+    <p class="explore-observe">👀 ${observe}</p>
+    <p class="explore-tip">小提示：直接拖动地球绕太阳转，或者拉月份滑杆。</p>
+  </div>`;
+}
+
+// 滑杆拖动中只更新画面（SVG、观察文字、时钟），不替换滑杆本身，免得拖动被打断。
+function updateExploreVisual() {
+  const tmp = document.createElement("div");
+  tmp.innerHTML = exploreStageHtml();
+  const newSvg = tmp.querySelector(".explore-svg");
+  const oldSvg = app.querySelector(".explore-svg");
+  if (newSvg && oldSvg) oldSvg.replaceWith(newSvg);
+  const newObserve = tmp.querySelector(".explore-observe");
+  const oldObserve = app.querySelector(".explore-observe");
+  if (newObserve && oldObserve) oldObserve.textContent = newObserve.textContent;
+  const newClock = tmp.querySelector(".explore-clock");
+  const oldClock = app.querySelector(".explore-clock");
+  if (newClock && oldClock) oldClock.textContent = newClock.textContent;
+  bindExplorePointer();
+}
+
+function renderExploreStage() {
+  const stage = app.querySelector("#explore-stage");
+  if (stage) {
+    stage.innerHTML = exploreStageHtml();
+    bindExplorePointer();
+  }
+  const taskEl = app.querySelector("#explore-task");
+  if (taskEl && explore && !explore.finished) {
+    taskEl.innerHTML = exploreTaskHtml();
+  }
+}
+
+function exploreTaskHtml() {
+  const meta = EXPLORE_META[explore.kind];
+  const dots = Array.from({ length: EXPLORE_TASKS_PER_NODE }, (_, i) =>
+    `<span class="explore-dot ${i < explore.taskIdx ? "done" : i === explore.taskIdx ? "now" : ""}">${i < explore.taskIdx ? "✅" : i + 1}</span>`).join("");
+  return `<div class="explore-task-dots">${dots}</div><p>${meta.tasks[explore.taskIdx]}</p>`;
+}
+
+function renderExplore() {
+  const node = explore.node;
+  const meta = EXPLORE_META[explore.kind];
+  const subject = SUBJECTS.find((s) => s.key === node.subject);
+  app.innerHTML = `
+  <section class="page explore-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="explore-back">← 回路线</button>
+      <h1>${meta.title}</h1>
+      <span class="pill">${gradeName(node.grade)} · ${subject.icon} ${subject.name}</span>
+      <span class="pill">⭐ ${totalStars()}</span>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <p class="explore-guide">${meta.guide}</p>
+    <div id="explore-stage">${exploreStageHtml()}</div>
+    ${explore.finished ? `
+    <div class="explore-finish">
+      <div class="result-stars">⭐⭐⭐</div>
+      <h2>探索完成！🔬</h2>
+      <p>三个引导任务全部完成，获得 🐾 +${explore.earnedPoints} 分，节点三星通关。</p>
+      ${pendingDailyCard ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 今日任务动物卡</button>` : ""}
+      <div class="result-actions">
+        <button type="button" class="ghost-btn" data-action="explore-again">再玩一次</button>
+        <button type="button" class="primary-btn" data-action="explore-back">回路线</button>
+        <button type="button" class="ghost-btn" data-action="go-home">🗺️ 回地图</button>
+      </div>
+    </div>` : `
+    <div class="explore-task" id="explore-task">${exploreTaskHtml()}</div>`}
+  </section>`;
+  bindExplorePointer();
+}
+
+// 拖动绑定：分数条拖涂色、太阳沿弧拖、地球绕轨拖；滑杆与按钮走事件委托/监听。
+function bindExplorePointer() {
+  if (!explore || explore.finished) return;
+  const dragOn = (el, onMove) => {
+    if (!el) return;
+    el.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      onMove(event);
+      const move = (e) => onMove(e);
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+  };
+  if (explore.kind === "fraction") {
+    app.querySelectorAll("[data-frac-bar]").forEach((bar) => {
+      const barKey = bar.dataset.fracBar;
+      if (barKey === "a" && explore.taskIdx < 2) return;
+      dragOn(bar, (event) => {
+        const current = app.querySelector(`[data-frac-bar="${barKey}"]`) || bar;
+        const rect = current.getBoundingClientRect();
+        const f = explore.fraction[barKey];
+        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+        const n = Math.max(0, Math.min(f.d, Math.round(ratio * f.d)));
+        if (n !== f.n) {
+          f.n = n;
+          sound.play("tap");
+          exploreAfterChange();
+        }
+      });
+    });
+  } else if (explore.kind === "shadow") {
+    const svg = app.querySelector("#shadow-svg");
+    const range = app.querySelector("#shadow-range");
+    if (range && !range.dataset.bound) { range.dataset.bound = "1"; range.addEventListener("input", () => {
+      explore.hour = Number(range.value);
+      exploreAfterChange(true);
+    }); }
+    dragOn(svg, (event) => {
+      const current = app.querySelector("#shadow-svg") || svg;
+      const rect = current.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * 800;
+      const t = Math.max(0, Math.min(1, (x - 60) / 680));
+      const hour = Math.round((6 + t * 12) * 4) / 4;
+      if (hour !== explore.hour) {
+        explore.hour = hour;
+        exploreAfterChange();
+      }
+    });
+  } else if (explore.kind === "seasons") {
+    const svg = app.querySelector("#season-svg");
+    const range = app.querySelector("#season-range");
+    if (range && !range.dataset.bound) { range.dataset.bound = "1"; range.addEventListener("input", () => {
+      explore.month = Number(range.value);
+      exploreAfterChange(true);
+    }); }
+    dragOn(svg, (event) => {
+      const current = app.querySelector("#season-svg") || svg;
+      const rect = current.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * 800;
+      const y = ((event.clientY - rect.top) / rect.height) * 390;
+      const angle = Math.atan2((y - 195) / 138, (x - 400) / 300);
+      let month = 6 + (angle / (Math.PI * 2)) * 12;
+      month = ((month - 1) % 12 + 12) % 12 + 1;
+      month = Math.round(month * 4) / 4;
+      if (month === 12.25) month = 12;
+      if (month !== explore.month) {
+        explore.month = month;
+        exploreAfterChange();
+      }
+    });
+  }
+}
+
 
 /* ================= 爆卡 ================= */
 
@@ -1881,6 +2275,27 @@ app.addEventListener("click", (event) => {
           }
         },
       });
+      break;
+    }
+    case "explore-back":
+      if (explore) { const n = explore.node; explore = null; sound.play("tap"); renderRoute(n.grade, n.subject); }
+      break;
+    case "explore-again":
+      if (explore) startExplore(explore.node, "free");
+      break;
+    case "explore-frac": {
+      if (!explore || explore.finished) break;
+      const f = explore.fraction[el.dataset.bar];
+      const field = el.dataset.field;
+      const delta = Number(el.dataset.delta);
+      if (field === "d") {
+        f.d = Math.max(2, Math.min(8, f.d + delta));
+        f.n = Math.min(f.n, f.d);
+      } else {
+        f.n = Math.max(0, Math.min(f.d, f.n + delta));
+      }
+      sound.play("tap");
+      exploreAfterChange();
       break;
     }
     case "back-route": renderRoute(Number(el.dataset.grade), el.dataset.subject); break;

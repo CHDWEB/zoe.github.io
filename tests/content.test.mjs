@@ -22,19 +22,19 @@ const EXPECTED = {
 };
 for (const g of [3, 4, 5, 6]) {
   EXPECTED[`g${g}-chinese`] = 34;
-  EXPECTED[`g${g}-math`] = 30;
+  EXPECTED[`g${g}-math`] = g === 3 ? 31 : 30; // 三年级含分数探索节点
   EXPECTED[`g${g}-english`] = 22;
-  EXPECTED[`g${g}-bio`] = 14;
-  EXPECTED[`g${g}-geo`] = 12;
+  EXPECTED[`g${g}-bio`] = g === 3 ? 15 : 14; // 三年级含影子探索节点
+  EXPECTED[`g${g}-geo`] = g === 6 ? 13 : 12; // 六年级含四季探索节点
   EXPECTED[`g${g}-logic`] = 14;
   EXPECTED[`g${g}-olympiad`] = 14;
 }
 assert.equal(ROUTES.length, 42, `路线应为 42 条，实际 ${ROUTES.length}`);
-assert.equal(NODES.length, 842, `节点总数应为 842，实际 ${NODES.length}`);
-assert.equal(new Set(NODES.map((n) => n.id)).size, 842, "节点 id 不应重复");
+assert.equal(NODES.length, 845, `节点总数应为 845（842 答题 + 3 探索），实际 ${NODES.length}`);
+assert.equal(new Set(NODES.map((n) => n.id)).size, 845, "节点 id 不应重复");
 for (const g of [1, 2, 3, 4, 5, 6]) {
   const count = NODES.filter((n) => n.grade === g).length;
-  assert.equal(count, g <= 2 ? (g === 1 ? 128 : 154) : 140, `${g} 年级节点数异常：${count}`);
+  assert.equal(count, g <= 2 ? (g === 1 ? 128 : 154) : g === 3 ? 142 : g === 6 ? 141 : 140, `${g} 年级节点数异常：${count}`);
 }
 for (const route of ROUTES) {
   assert.equal(route.nodes.length, EXPECTED[route.key],
