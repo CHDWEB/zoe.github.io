@@ -27,14 +27,14 @@ for (const g of [3, 4, 5, 6]) {
   EXPECTED[`g${g}-bio`] = g === 3 ? 15 : 14; // 三年级含影子探索节点
   EXPECTED[`g${g}-geo`] = g === 6 ? 13 : 12; // 六年级含四季探索节点
   EXPECTED[`g${g}-logic`] = 14;
-  EXPECTED[`g${g}-olympiad`] = 14;
+  EXPECTED[`g${g}-olympiad`] = g >= 4 ? 26 : 14; // 四至六年级含 12 个奥数进阶节点
 }
 assert.equal(ROUTES.length, 42, `路线应为 42 条，实际 ${ROUTES.length}`);
-assert.equal(NODES.length, 845, `节点总数应为 845（842 答题 + 3 探索），实际 ${NODES.length}`);
-assert.equal(new Set(NODES.map((n) => n.id)).size, 845, "节点 id 不应重复");
+assert.equal(NODES.length, 881, `节点总数应为 881（842 答题 + 3 探索 + 36 奥数进阶），实际 ${NODES.length}`);
+assert.equal(new Set(NODES.map((n) => n.id)).size, 881, "节点 id 不应重复");
 for (const g of [1, 2, 3, 4, 5, 6]) {
   const count = NODES.filter((n) => n.grade === g).length;
-  assert.equal(count, g <= 2 ? (g === 1 ? 128 : 154) : g === 3 ? 142 : g === 6 ? 141 : 140, `${g} 年级节点数异常：${count}`);
+  assert.equal(count, g <= 2 ? (g === 1 ? 128 : 154) : g === 3 ? 142 : g === 6 ? 153 : 152, `${g} 年级节点数异常：${count}`);
 }
 for (const route of ROUTES) {
   assert.equal(route.nodes.length, EXPECTED[route.key],
@@ -110,5 +110,17 @@ for (const g of [3, 4, 5, 6]) {
   assert.equal(chestNodes.filter((n) => n.grade === g).length, 12, `${g} 年级宝箱应为 12 个`);
 }
 assert.ok(chestNodes.every((n) => CARDS.some((c) => c.id === n.cardId)));
+
+// 奥数进阶：四至六年级各 12 个、接在浅奥路线末尾、不带宝箱
+const advanced = NODES.filter((n) => n.advanced);
+assert.equal(advanced.length, 36, "奥数进阶应为 36 个节点");
+for (const g of [4, 5, 6]) {
+  const route = ROUTES.find((r) => r.key === `g${g}-olympiad`);
+  assert.equal(route.nodes.filter((n) => n.advanced).length, 12, `${g} 年级奥数进阶应为 12 个`);
+  assert.ok(route.nodes.slice(14).every((n) => n.advanced), `${g} 年级进阶节点应接在原 14 个浅奥节点之后`);
+  assert.ok(route.nodes.slice(0, 14).every((n) => !n.advanced), `${g} 年级原浅奥节点不应带进阶标记`);
+}
+assert.ok(advanced.every((n) => !n.chest && !n.cardId), "奥数进阶节点不应带宝箱/卡");
+assert.ok(advanced.every((n) => n.section === "奥数进阶"), "进阶节点板块应为奥数进阶");
 
 console.log(`content tests ok: ${NODES.length} nodes, ${CARDS.length} cards, ${CHEST_COUNT} chests`);

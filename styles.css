@@ -643,3 +643,95 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
   .frac-value.value-pop, .snap-ring.snap-pulse { animation: none; }
   .frac-bar, .frac-btn, .sun-glow, .earth-glow, #season-bg { transition: none; }
 }
+
+/* ---------- 首页地图改版：岛屿缩小浮在水面上 ----------
+   岛图舞台约占画面宽 63%，四周大面积海洋（水面比岛屿群大 30% 以上）；
+   热区/锁标/发光圈/标签的百分比定位都基于舞台，随岛图精确对齐。 */
+.map-screen {
+  background:
+    radial-gradient(1200px 600px at 82% -12%, rgba(255, 236, 170, .5), transparent 60%),
+    radial-gradient(900px 700px at -10% 112%, rgba(64, 196, 205, .55), transparent 62%),
+    radial-gradient(700px 500px at 55% 118%, rgba(30, 150, 205, .5), transparent 65%),
+    linear-gradient(168deg, #35b6e8 0%, #1598d4 42%, #0d7cb8 78%, #0a6aa6 100%);
+}
+.map-screen::before {
+  /* 水面波纹：两层错开的弧线纹理，缓慢漂移 */
+  content: ""; position: absolute; inset: -6%; z-index: 0; pointer-events: none; opacity: .5;
+  background:
+    radial-gradient(ellipse 90px 16px at 12% 22%, transparent 62%, rgba(255,255,255,.35) 68%, transparent 74%),
+    radial-gradient(ellipse 120px 20px at 84% 16%, transparent 62%, rgba(255,255,255,.3) 68%, transparent 74%),
+    radial-gradient(ellipse 100px 18px at 68% 88%, transparent 62%, rgba(255,255,255,.32) 68%, transparent 74%),
+    radial-gradient(ellipse 80px 14px at 26% 82%, transparent 62%, rgba(255,255,255,.3) 68%, transparent 74%),
+    radial-gradient(ellipse 140px 22px at 48% 8%, transparent 62%, rgba(255,255,255,.25) 68%, transparent 74%),
+    radial-gradient(ellipse 110px 18px at 94% 58%, transparent 62%, rgba(255,255,255,.28) 68%, transparent 74%),
+    radial-gradient(ellipse 90px 15px at 5% 52%, transparent 62%, rgba(255,255,255,.28) 68%, transparent 74%);
+  animation: water-drift 14s ease-in-out infinite alternate;
+}
+@keyframes water-drift {
+  from { transform: translate3d(-10px, 0, 0); }
+  to { transform: translate3d(12px, 6px, 0); }
+}
+.map-pan { inset: 0; }
+.map-stage {
+  position: absolute; left: 50%; top: 53%;
+  width: min(63vw, 86vh); aspect-ratio: 4 / 3;
+  transform: translate(-50%, -50%);
+}
+.map-stage::before {
+  /* 岛屿群在水面的柔和投影，营造漂浮感 */
+  content: ""; position: absolute; left: 4%; right: 4%; bottom: -3.5%; height: 9%;
+  background: radial-gradient(ellipse at center, rgba(4, 60, 95, .45), transparent 70%);
+  filter: blur(10px); z-index: 0; pointer-events: none;
+}
+.map-stage::after {
+  /* 泡沫边缘：舞台外圈一圈虚线水花 */
+  content: ""; position: absolute; inset: -1.6%; z-index: 1; pointer-events: none;
+  border-radius: 46% 54% 52% 48% / 44% 46% 54% 56%;
+  border: 3px dashed rgba(255, 255, 255, .35);
+  animation: foam-breathe 5s ease-in-out infinite;
+}
+@keyframes foam-breathe {
+  0%, 100% { transform: scale(1); opacity: .55; }
+  50% { transform: scale(1.012); opacity: .9; }
+}
+.map-stage .map-bg {
+  inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+  border-radius: 44% 56% 54% 46% / 42% 44% 56% 58%;
+  /* 羽化遮罩：边缘渐隐融入海洋背景，不要硬边矩形 */
+  -webkit-mask-image: radial-gradient(ellipse 79% 84% at 50% 50%, #000 80%, transparent 99%);
+  mask-image: radial-gradient(ellipse 79% 84% at 50% 50%, #000 80%, transparent 99%);
+  filter: drop-shadow(0 18px 26px rgba(4, 70, 110, .35));
+}
+.map-stage .sparkle { z-index: 3; }
+.map-stage .glow-ring { z-index: 2; }
+.island-btn .island-label {
+  font-size: clamp(13px, 1.55vw, 19px); padding: 4px 13px; bottom: 5%;
+}
+.lock-badge {
+  position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%);
+  font-size: clamp(30px, 4.2vw, 58px); line-height: 1; pointer-events: none;
+  filter: drop-shadow(0 5px 7px rgba(90, 55, 0, .45));
+  animation: lock-bob 2.6s ease-in-out infinite;
+}
+@keyframes lock-bob {
+  0%, 100% { transform: translate(-50%, -50%) translateY(0); }
+  50% { transform: translate(-50%, -50%) translateY(-5px); }
+}
+.island-btn.locked { filter: saturate(.75); }
+@media (max-aspect-ratio: 1/1) {
+  /* 竖屏/窄屏：舞台放宽，避免岛太小点不准 */
+  .map-stage { width: min(94vw, 86vh); top: 50%; }
+  .island-btn .island-label { font-size: clamp(12px, 3.4vw, 17px); padding: 3px 9px; }
+  .lock-badge { font-size: clamp(26px, 8vw, 44px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-screen::before, .map-stage::after, .lock-badge { animation: none; }
+}
+
+/* ---------- 奥数进阶段 ---------- */
+.semester-banner.advanced {
+  background: linear-gradient(90deg, #d94a4a, #ef8f3c); color: #fff;
+  box-shadow: 0 4px 14px rgba(180, 60, 40, .35);
+}
+.route-node.advanced { border-color: #d94a4a; background: #fff1ec; border-radius: 26px; }
+.route-node.advanced .node-stars { color: #d94a4a; font-weight: 800; }

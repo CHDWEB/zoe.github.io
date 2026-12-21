@@ -8,6 +8,7 @@ import { GRADE4_NODES } from "./grade4.mjs";
 import { GRADE5_NODES } from "./grade5.mjs";
 import { GRADE6_NODES } from "./grade6.mjs";
 import { EXPLORE_NODES } from "./explore-nodes.mjs";
+import { OLYMPIAD_ADVANCED_NODES } from "./olympiad-advanced.mjs";
 import { ANIMAL_CARDS } from "./cards.mjs";
 import { EXTRA_CARDS } from "./cards-extra.mjs";
 import { assignChests } from "../engine.mjs";
@@ -26,6 +27,8 @@ const ALL = [
   ...CHINESE_NODES, ...MATH_NODES, ...ENGLISH_NODES,
   ...BIO_NODES, ...GEO_NODES, ...LOGIC_NODES, ...OLYMPIAD_NODES,
   ...GRADE3_NODES, ...GRADE4_NODES, ...GRADE5_NODES, ...GRADE6_NODES,
+  // 奥数进阶接在各年级浅奥路线末尾（filter 保序），独立成段
+  ...OLYMPIAD_ADVANCED_NODES,
 ];
 // 互动探索节点插入对应知识点附近（路线内顺序即插入顺序）
 const EXPLORE_AFTER = {
@@ -83,9 +86,9 @@ for (const grade of [1, 2, 3, 4, 5, 6]) {
 // 宝箱分配：一二年级保持原 48 个宝箱与原卡绑定不变（老进度不受影响），
 // 三至六年级再分配 48 个宝箱对应新增 48 张卡。
 const chestMap = new Map();
-// 探索节点不参与宝箱分配，保证原有宝箱与卡绑定不变
+// 探索节点与奥数进阶节点不参与宝箱分配，保证原有宝箱与卡绑定不变
 const chestRoutes = (grades) => ROUTES.filter((r) => grades(r.grade))
-  .map((r) => ({ ...r, nodes: r.nodes.filter((n) => !n.explore) }));
+  .map((r) => ({ ...r, nodes: r.nodes.filter((n) => !n.explore && !n.advanced) }));
 for (const [nodeId, idx] of assignChests(chestRoutes((g) => g <= 2), ANIMAL_CARDS.length)) {
   chestMap.set(nodeId, idx);
 }

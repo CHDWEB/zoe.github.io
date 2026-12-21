@@ -319,8 +319,8 @@ function bindMapPan() {
       pan.classList.add("grabbing");
     }
     if (!mapDragMoved) return;
-    const maxX = window.innerWidth * 0.09;
-    const maxY = window.innerHeight * 0.09;
+    const maxX = window.innerWidth * 0.045;
+    const maxY = window.innerHeight * 0.045;
     mapPan = clampPan(dragging.panX + dx, dragging.panY + dy, maxX, maxY);
     pan.style.transform = `translate(${mapPan.x}px, ${mapPan.y}px)`;
   };
@@ -371,6 +371,7 @@ function renderHome() {
   app.innerHTML = `
   <section class="map-screen" aria-label="年级岛屿地图">
     <div class="map-pan" id="map-pan" style="transform: translate(${mapPan.x}px, ${mapPan.y}px)">
+    <div class="map-stage">
     <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿" draggable="false">
     <div class="glow-ring grade-${level}"></div>
     ${sparkles}
@@ -380,9 +381,11 @@ function renderHome() {
       <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === level ? "current" : ""}" style="${island.style}"
         data-action="${locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
         aria-label="${island.label}${locked ? "（未解锁）" : ""}">
-        <span class="island-label">${island.grade === level ? "⭐ " : ""}${island.label}${locked ? " 🔒" : ""}</span>
+        ${locked ? `<span class="lock-badge" data-lock-grade="${island.grade}" aria-hidden="true">🔒</span>` : ""}
+        <span class="island-label">${island.grade === level ? "⭐ " : ""}${island.label}</span>
       </button>`;
     }).join("")}
+    </div>
     </div>
     <div class="hud">
       <span class="pill title-pill">🫧 Zoe · ${esc(titleFor(state.points))}</span>
@@ -454,14 +457,17 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
   viewSubject = subjectKey;
   const route = routeOf(grade, subjectKey);
   const subject = SUBJECTS.find((s) => s.key === subjectKey);
+  const subjectName = (s) => (s.key === "olympiad" && grade >= 4 ? "奥数" : s.name);
   const cur = currentNode(route);
   const rowH = 118;
   const split = route.semesterSplit;
   const dividerH = 84; // 下学期分隔带高度
-  const height = Math.max(460, route.nodes.length * rowH + 90 + dividerH);
+  const advIndex = route.nodes.findIndex((n) => n.advanced); // 奥数进阶段起点（无则 -1）
+  const advCount = route.nodes.filter((n) => n.advanced).length;
+  const height = Math.max(460, route.nodes.length * rowH + 90 + dividerH + (advIndex >= 0 ? dividerH : 0));
   const points = route.nodes.map((node, i) => {
     const x = 50 + Math.sin(i * 0.85) * 30; // 蜿蜒 S 形
-    const y = 96 + i * rowH + (i >= split ? dividerH : 0);
+    const y = 96 + i * rowH + (i >= split ? dividerH : 0) + (advIndex >= 0 && i >= advIndex ? dividerH : 0);
     return { node, x, y };
   });
   const upDone = route.nodes.slice(0, split).filter((n) => state.stars[n.id]).length;
@@ -473,10 +479,11 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
   <section class="page">
     <div class="page-head">
       <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
-      <h1>${GRADE_EMOJI[grade]} ${gradeName(grade)}岛 · ${subject.icon} ${subject.name}</h1>
+      <h1>${GRADE_EMOJI[grade]} ${gradeName(grade)}岛 · ${subject.icon} ${subjectName(subject)}</h1>
       <span class="pill">已通关 ${doneCount}/${route.nodes.length}</span>
       <span class="pill">🌸 上学期 ${upDone}/${split}</span>
       <span class="pill">🍂 ${downLabel} ${downDone}/${route.nodes.length - split}</span>
+      ${advCount ? `<span class="pill">🏆 奥数进阶 ${route.nodes.filter((n) => n.advanced && state.stars[n.id]).length}/${advCount}</span>` : ""}
       <span class="pill">⭐ ${totalStars()}</span>
       <span class="pill">🐾 ${state.points}</span>
     </div>
@@ -485,7 +492,7 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
         ${SUBJECTS.map((s) => `
           <button type="button" class="subject-tab ${s.key === subjectKey ? "on" : ""}"
             style="${s.key === subjectKey ? `background:${s.color}` : ""}"
-            data-action="switch-subject" data-subject="${s.key}">${s.icon} ${s.name}</button>`).join("")}
+            data-action="switch-subject" data-subject="${s.key}">${s.icon} ${subjectName(s)}</button>`).join("")}
         ${subjectKey === "logic" ? `<button type="button" class="subject-tab" data-action="open-sudoku">🧩 数独挑战</button>` : ""}
       </nav>
       <div style="flex:1">
@@ -499,6 +506,7 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
           </svg>
           <div class="semester-banner up" style="top:14px">🌸 上学期 · 共 ${split} 关</div>
           <div class="semester-banner down" style="top:${96 + split * rowH - 52}px">🍂 ${downLabel} · 共 ${route.nodes.length - split} 关</div>
+          ${advIndex >= 0 ? `<div class="semester-banner advanced" style="top:${96 + advIndex * rowH + dividerH - 52}px">🏆 奥数进阶 · 共 ${advCount} 关（比浅奥更深）</div>` : ""}
           ${points.map(({ node, x, y }) => {
             const stars = state.stars[node.id] || 0;
             const unlocked = nodeUnlocked(node);
@@ -506,13 +514,13 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
             const cardOwned = node.cardId && state.cards[node.cardId];
             return `
             <button type="button"
-              class="route-node ${node.chest ? "chest" : ""} ${node.explore ? "explore" : ""} ${isCurrent ? "current" : ""} ${unlocked ? "" : "locked"}"
+              class="route-node ${node.chest ? "chest" : ""} ${node.explore ? "explore" : ""} ${node.advanced ? "advanced" : ""} ${isCurrent ? "current" : ""} ${unlocked ? "" : "locked"}"
               style="left:${x}%;top:${y}px"
               data-action="${unlocked ? "start-node" : "locked-node"}" data-node="${node.id}"
               aria-label="${esc(node.title)}">
               ${node.chest ? `<span class="chest-mark">${cardOwned ? "🃏" : "🎁"}</span>` : ""}
               <span class="node-title">${unlocked ? esc(node.title) : "🔒"}</span>
-              <span class="node-stars">${stars ? starText(stars) : node.explore ? "🔬 探索" : (unlocked ? node.section : "")}</span>
+              <span class="node-stars">${stars ? starText(stars) : node.explore ? "🔬 探索" : node.advanced ? "🏆 进阶" : (unlocked ? node.section : "")}</span>
             </button>`;
           }).join("")}
         </div>
