@@ -1,4 +1,4 @@
-const CACHE_NAME = "zoe-learning-v10";
+const CACHE_NAME = "zoe-learning-v11";
 const ASSETS = [
   "./",
   "./index.html",
@@ -43,9 +43,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// 网络优先：有网时永远拿最新版并更新缓存，断网时才用缓存兜底。
+// 之前是缓存优先，iPad Safari 刷新多少次都还是旧版。
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return; // 诗词 API 等跨域请求不拦截
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request)),
+    fetch(event.request)
+      .then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("./index.html"))),
   );
 });
