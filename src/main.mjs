@@ -151,6 +151,7 @@ function nodeUnlocked(node) {
   if (node.indexInRoute === 0) return true;
   const route = routeOf(node.grade, node.subject);
   const prev = route.nodes[node.indexInRoute - 1];
+  if (node.advanced && !prev.advanced) return true; // 奥数进阶独立赛道，第一关直接可进
   return Boolean(state.stars[prev.id]);
 }
 function currentNode(route) {
@@ -241,13 +242,15 @@ function checkHabitatBonus() {
 
 /* ================= 首页地图 ================= */
 
+// 六岛等大、一岛一图（assets/island-N.svg 内嵌透明底 WebP），分布在屏幕中央约 75% 区域走 S 形；
+// x/y 为横屏中心坐标、xp/yp 为竖屏纵向 S 形坐标（百分比基于 .map-field）。
 const ISLANDS = [
-  { grade: 1, label: "一年级岛", style: "left:0%;bottom:0%;width:29%;height:40%;z-index:4" },
-  { grade: 2, label: "二年级岛", style: "left:11%;top:27%;width:35%;height:44%;z-index:5" },
-  { grade: 3, label: "三年级岛", style: "left:44%;top:46%;width:35%;height:38%;z-index:4" },
-  { grade: 4, label: "四年级岛", style: "left:69%;top:34%;width:30%;height:36%;z-index:4" },
-  { grade: 5, label: "五年级岛", style: "left:54%;top:13%;width:31%;height:34%;z-index:4" },
-  { grade: 6, label: "六年级岛", style: "left:78%;top:0%;width:22%;height:32%;z-index:4" },
+  { grade: 1, label: "一年级岛", x: 13, y: 76, xp: 27, yp: 87 },
+  { grade: 2, label: "二年级岛", x: 33, y: 50, xp: 73, yp: 72 },
+  { grade: 3, label: "三年级岛", x: 53, y: 74, xp: 27, yp: 57 },
+  { grade: 4, label: "四年级岛", x: 74, y: 50, xp: 73, yp: 42 },
+  { grade: 5, label: "五年级岛", x: 56, y: 23, xp: 27, yp: 27 },
+  { grade: 6, label: "六年级岛", x: 85, y: 21, xp: 73, yp: 12 },
 ];
 const GRADE_EMOJI = { 1: "🌱", 2: "🚀", 3: "🌳", 4: "⛵", 5: "🔭", 6: "🏆" };
 const GRADE_DESC = {
@@ -272,7 +275,6 @@ function recommendedNode() {
 function renderLevelChoice() {
   app.innerHTML = `
   <section class="map-screen level-screen" aria-label="选择开始级别">
-    <img class="map-bg" src="./assets/island-map.svg" alt="">
     <div class="level-panel">
       <h1>🫧 欢迎来到学习小岛！</h1>
       <p class="level-sub">先选一个开始级别吧：选几年级，就解锁一到几年级的岛，每日任务也会按这个年级推荐关卡。</p>
@@ -371,16 +373,22 @@ function renderHome() {
   app.innerHTML = `
   <section class="map-screen" aria-label="年级岛屿地图">
     <div class="map-pan" id="map-pan" style="transform: translate(${mapPan.x}px, ${mapPan.y}px)">
-    <div class="map-stage">
-    <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿" draggable="false">
-    <div class="glow-ring grade-${level}"></div>
+    <div class="map-field">
+    <svg class="map-bridges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="bridge-route bridge-land" d="M 13 76 Q 23 60 33 50 Q 43 62 53 74 Q 64 62 74 50 Q 66 34 56 23 Q 71 16 85 21"/>
+      <path class="bridge-route bridge-portrait" d="M 27 87 Q 55 80 73 72 Q 45 65 27 57 Q 55 50 73 42 Q 45 35 27 27 Q 55 19 73 12"/>
+    </svg>
     ${sparkles}
     ${ISLANDS.map((island) => {
       const locked = !isGradeUnlocked(island.grade, level);
       return `
-      <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === level ? "current" : ""}" style="${island.style}"
+      <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === level ? "current" : ""}"
+        style="--x:${island.x}%;--y:${island.y}%;--xp:${island.xp}%;--yp:${island.yp}%"
         data-action="${locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
         aria-label="${island.label}${locked ? "（未解锁）" : ""}">
+        ${island.grade === level ? `<span class="glow-ring" aria-hidden="true"></span>` : ""}
+        <img class="island-img" src="./assets/island-${island.grade}.svg" alt="" draggable="false">
+        <span class="island-sign" aria-hidden="true">${island.grade}</span>
         ${locked ? `<span class="lock-badge" data-lock-grade="${island.grade}" aria-hidden="true">🔒</span>` : ""}
         <span class="island-label">${island.grade === level ? "⭐ " : ""}${island.label}</span>
       </button>`;
@@ -447,66 +455,88 @@ function bindParentLongPress() {
 
 let viewGrade = 2;
 let viewSubject = "chinese";
+let viewPart = "basic"; // 奥数路线分段：basic=浅奥，advanced=奥数进阶（四至六年级双入口）
 
 function starText(n) {
   return "★".repeat(n) + "☆".repeat(3 - n);
 }
 
-function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
+function renderRoute(grade = viewGrade, subjectKey = viewSubject, part = viewPart) {
   viewGrade = grade;
   viewSubject = subjectKey;
   const route = routeOf(grade, subjectKey);
   const subject = SUBJECTS.find((s) => s.key === subjectKey);
-  const subjectName = (s) => (s.key === "olympiad" && grade >= 4 ? "奥数" : s.name);
-  const cur = currentNode(route);
+  const advNodes = route.nodes.filter((n) => n.advanced);
+  const hasAdvanced = advNodes.length > 0;
+  // 四至六年级奥数拆双入口：浅奥（原 14 关不变）+ 🏆 奥数进阶（12 关）
+  viewPart = hasAdvanced && part === "advanced" ? "advanced" : "basic";
+  const showAdvanced = viewPart === "advanced";
+  const nodes = showAdvanced ? advNodes : route.nodes.filter((n) => !n.advanced);
+  const cur = nodes.find((n) => !state.stars[n.id] && nodeUnlocked(n))
+    || nodes.find((n) => !state.stars[n.id]) || null;
   const rowH = 118;
-  const split = route.semesterSplit;
+  const split = showAdvanced ? nodes.length : route.semesterSplit;
   const dividerH = 84; // 下学期分隔带高度
-  const advIndex = route.nodes.findIndex((n) => n.advanced); // 奥数进阶段起点（无则 -1）
-  const advCount = route.nodes.filter((n) => n.advanced).length;
-  const height = Math.max(460, route.nodes.length * rowH + 90 + dividerH + (advIndex >= 0 ? dividerH : 0));
-  const points = route.nodes.map((node, i) => {
+  const height = Math.max(460, nodes.length * rowH + 90 + (showAdvanced ? 0 : dividerH));
+  const points = nodes.map((node, i) => {
     const x = 50 + Math.sin(i * 0.85) * 30; // 蜿蜒 S 形
-    const y = 96 + i * rowH + (i >= split ? dividerH : 0) + (advIndex >= 0 && i >= advIndex ? dividerH : 0);
+    const y = 96 + i * rowH + (!showAdvanced && i >= split ? dividerH : 0);
     return { node, x, y };
   });
-  const upDone = route.nodes.slice(0, split).filter((n) => state.stars[n.id]).length;
-  const downDone = route.nodes.slice(split).filter((n) => state.stars[n.id]).length;
+  const upDone = nodes.slice(0, split).filter((n) => state.stars[n.id]).length;
+  const downDone = nodes.slice(split).filter((n) => state.stars[n.id]).length;
   const downLabel = grade === gradeLevel() ? "下学期（预习）" : "下学期";
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-  const doneCount = route.nodes.filter((n) => state.stars[n.id]).length;
+  const doneCount = nodes.filter((n) => state.stars[n.id]).length;
+  const titleName = showAdvanced ? "🏆 奥数进阶" : `${subject.icon} ${subject.name}`;
   app.innerHTML = `
   <section class="page">
     <div class="page-head">
       <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
-      <h1>${GRADE_EMOJI[grade]} ${gradeName(grade)}岛 · ${subject.icon} ${subjectName(subject)}</h1>
-      <span class="pill">已通关 ${doneCount}/${route.nodes.length}</span>
-      <span class="pill">🌸 上学期 ${upDone}/${split}</span>
-      <span class="pill">🍂 ${downLabel} ${downDone}/${route.nodes.length - split}</span>
-      ${advCount ? `<span class="pill">🏆 奥数进阶 ${route.nodes.filter((n) => n.advanced && state.stars[n.id]).length}/${advCount}</span>` : ""}
+      <h1>${GRADE_EMOJI[grade]} ${gradeName(grade)}岛 · ${titleName}</h1>
+      <span class="pill">已通关 ${doneCount}/${nodes.length}</span>
+      ${showAdvanced
+        ? `<span class="pill">🏆 比浅奥更深的奥数专题</span>`
+        : `<span class="pill">🌸 上学期 ${upDone}/${split}</span>
+      <span class="pill">🍂 ${downLabel} ${downDone}/${nodes.length - split}</span>`}
+      ${hasAdvanced && !showAdvanced ? `<span class="pill">🏆 奥数进阶 ${advNodes.filter((n) => state.stars[n.id]).length}/${advNodes.length}（左侧入口）</span>` : ""}
       <span class="pill">⭐ ${totalStars()}</span>
       <span class="pill">🐾 ${state.points}</span>
     </div>
     <div class="route-wrap">
       <nav class="subject-tabs">
-        ${SUBJECTS.map((s) => `
+        ${SUBJECTS.map((s) => {
+          if (s.key === "olympiad" && grade >= 4) {
+            // 浅奥与奥数进阶两个入口并列，一眼能找到进阶
+            return `
+          <button type="button" class="subject-tab ${subjectKey === "olympiad" && !showAdvanced ? "on" : ""}"
+            style="${subjectKey === "olympiad" && !showAdvanced ? `background:${s.color}` : ""}"
+            data-action="switch-subject" data-subject="olympiad" data-part="basic">🧮 浅奥</button>
+          <button type="button" class="subject-tab advanced-tab ${subjectKey === "olympiad" && showAdvanced ? "on" : ""}"
+            data-action="switch-subject" data-subject="olympiad" data-part="advanced">🏆 奥数进阶</button>`;
+          }
+          return `
           <button type="button" class="subject-tab ${s.key === subjectKey ? "on" : ""}"
             style="${s.key === subjectKey ? `background:${s.color}` : ""}"
-            data-action="switch-subject" data-subject="${s.key}">${s.icon} ${subjectName(s)}</button>`).join("")}
+            data-action="switch-subject" data-subject="${s.key}" data-part="basic">${s.icon} ${s.name}</button>`;
+        }).join("")}
         ${subjectKey === "logic" ? `<button type="button" class="subject-tab" data-action="open-sudoku">🧩 数独挑战</button>` : ""}
       </nav>
       <div style="flex:1">
         <div class="route-tools">
           ${cur ? `<button type="button" class="ghost-btn" data-action="placement" data-node="${cur.id}">⚡ 定级挑战（最多跳三关）</button>` : ""}
-          <span class="hint-text">岛上分上下两段：上段是上学期课程，下段是${downLabel}课程，顺序连着解锁。🎁 是宝箱关，通关能爆动物卡；🔬 是探索关，动手玩一玩就能通关。</span>
+          <span class="hint-text">${showAdvanced
+            ? "🏆 这里是奥数进阶：鸡兔同笼、行程、工程、浓度等更深的专题，共 12 关，顺序解锁，第一关直接可进。"
+            : `岛上分上下两段：上段是上学期课程，下段是${downLabel}课程，顺序连着解锁。🎁 是宝箱关，通关能爆动物卡；🔬 是探索关，动手玩一玩就能通关。${hasAdvanced ? "想挑战更深的奥数，点左侧「🏆 奥数进阶」。" : ""}`}</span>
         </div>
         <div class="route-path" style="height:${height}px">
           <svg viewBox="0 0 100 ${height}" preserveAspectRatio="none" aria-hidden="true">
             <path d="${pathD}" fill="none" stroke="#b7d8a8" stroke-width="2.2" stroke-dasharray="1.6 1.4" stroke-linecap="round" vector-effect="non-scaling-stroke" style="stroke-width:7px"/>
           </svg>
-          <div class="semester-banner up" style="top:14px">🌸 上学期 · 共 ${split} 关</div>
-          <div class="semester-banner down" style="top:${96 + split * rowH - 52}px">🍂 ${downLabel} · 共 ${route.nodes.length - split} 关</div>
-          ${advIndex >= 0 ? `<div class="semester-banner advanced" style="top:${96 + advIndex * rowH + dividerH - 52}px">🏆 奥数进阶 · 共 ${advCount} 关（比浅奥更深）</div>` : ""}
+          ${showAdvanced
+            ? `<div class="semester-banner advanced" style="top:14px">🏆 奥数进阶 · 共 ${nodes.length} 关（比浅奥更深）</div>`
+            : `<div class="semester-banner up" style="top:14px">🌸 上学期 · 共 ${split} 关</div>
+          <div class="semester-banner down" style="top:${96 + split * rowH - 52}px">🍂 ${downLabel} · 共 ${nodes.length - split} 关</div>`}
           ${points.map(({ node, x, y }) => {
             const stars = state.stars[node.id] || 0;
             const unlocked = nodeUnlocked(node);
@@ -2706,7 +2736,7 @@ app.addEventListener("click", (event) => {
       sound.play("wrong");
       toast(`${gradeName(Number(el.dataset.grade))}岛还没解锁：请家长在家长页把开始级别改到${gradeName(Number(el.dataset.grade))}，就能解锁一到${gradeName(Number(el.dataset.grade))}岛啦 🔒`);
       break;
-    case "switch-subject": sound.play("tap"); renderRoute(viewGrade, el.dataset.subject); break;
+    case "switch-subject": sound.play("tap"); renderRoute(viewGrade, el.dataset.subject, el.dataset.part || "basic"); break;
     case "start-node": startNode(el.dataset.node, "free"); break;
     case "locked-node": sound.play("wrong"); toast("先通关前一关，这里就解锁啦 🔒"); break;
     case "placement": startPlacement(el.dataset.node); break;

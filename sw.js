@@ -1,4 +1,4 @@
-const CACHE_NAME = "zoe-learning-v17";
+const CACHE_NAME = "zoe-learning-v18";
 const ASSETS = [
   "./",
   "./index.html",
@@ -32,7 +32,12 @@ const ASSETS = [
   "./src/sudokuPuzzles.mjs",
   "./src/sound.mjs",
   "./assets/rocket.svg",
-  "./assets/island-map.svg",
+  "./assets/island-1.svg",
+  "./assets/island-2.svg",
+  "./assets/island-3.svg",
+  "./assets/island-4.svg",
+  "./assets/island-5.svg",
+  "./assets/island-6.svg",
   "./manifest.webmanifest",
 ];
 
