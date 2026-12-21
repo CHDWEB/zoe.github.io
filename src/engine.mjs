@@ -181,3 +181,47 @@ export function todayStr(now = new Date()) {
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
+
+// ---- 开始级别（一年级/二年级）----
+// 是否已有学习进度：积分、星星、动物卡、错题、数独、诗词任一有记录。
+export function hasProgress(state) {
+  if (!state) return false;
+  return (state.points || 0) > 0
+    || Object.keys(state.stars || {}).length > 0
+    || Object.keys(state.cards || {}).length > 0
+    || (state.wrong || []).length > 0
+    || Object.keys(state.sudoku || {}).length > 0
+    || (state.poetry?.games || 0) > 0
+    || Boolean(state.poetry?.dailyReadDate);
+}
+
+// 首次打开且无任何进度才需要选级别；老用户不打扰。
+export function needsLevelChoice(state) {
+  return state?.gradeLevel !== 1 && state?.gradeLevel !== 2 && !hasProgress(state);
+}
+
+// 已选级别直接用；老用户（有进度未选）默认二年级；新用户返回 null 待选择。
+export function resolveGradeLevel(state) {
+  if (state?.gradeLevel === 1 || state?.gradeLevel === 2) return state.gradeLevel;
+  return hasProgress(state) ? 2 : null;
+}
+
+// 每日任务新学推荐：从所选年级按星期轮换科目，取该科下一个已解锁未通关节点；
+// 该年级全部通关则回退另一年级；全通关返回 null。
+// routes: [{ grade, subject, nodes: [{ id, indexInRoute }] }]，stars: nodeId -> 星级
+export function pickDailyNode(routes, stars, gradeLevel, dayIndex = 0) {
+  const grade = gradeLevel === 1 ? 1 : 2;
+  const pickFromGrade = (g) => {
+    const gradeRoutes = (routes || []).filter((r) => r.grade === g);
+    if (!gradeRoutes.length) return null;
+    const start = ((dayIndex % gradeRoutes.length) + gradeRoutes.length) % gradeRoutes.length;
+    for (let k = 0; k < gradeRoutes.length; k += 1) {
+      const route = gradeRoutes[(start + k) % gradeRoutes.length];
+      const node = route.nodes.find((n, i) => !stars?.[n.id]
+        && (i === 0 || stars?.[route.nodes[i - 1].id]));
+      if (node) return node;
+    }
+    return null;
+  };
+  return pickFromGrade(grade) || pickFromGrade(grade === 1 ? 2 : 1);
+}

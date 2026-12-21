@@ -3,6 +3,7 @@ import {
   titleFor, starsFor, questionPoints, streakBonus, completionPoints, POINTS,
   nextReview, newWrongEntry, placementPassed, PLACEMENT_MAX_SKIP,
   nextStreakDays, todayStr, dailyCardReward, chestCardFor, rolloverDaily, nextUnownedCard,
+  needsLevelChoice, resolveGradeLevel, pickDailyNode,
 } from "./engine.mjs";
 import {
   createSudokuGame, listSudokuPuzzles, findConflicts, isSolved, cellKey,
@@ -37,6 +38,7 @@ function defaultState() {
     pendingDailyCards: 0, // 往日完成今日任务但没领、结转待补领的动物卡数
     sudoku: {},          // "6-1"/"9-81" -> { stars, bestSeconds }
     poetry: { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 },
+    gradeLevel: null, // 开始级别 1/2，首次打开选择；老用户默认 2
     muted: false,
     migrated: false,
     habitatBonusGiven: [],
@@ -230,11 +232,37 @@ const ISLANDS = [
   { grade: 6, label: "六年级岛 🔒", style: "left:78%;top:0%;width:22%;height:32%;z-index:4", locked: true },
 ];
 
+function gradeLevel() { return state.gradeLevel === 1 ? 1 : 2; }
+function gradeName(g = gradeLevel()) { return g === 1 ? "一年级" : "二年级"; }
+
 function recommendedNode() {
-  // 按星期轮换科目，推荐二年级下一关
-  const subject = SUBJECTS[new Date().getDay() % SUBJECTS.length];
-  const route = routeOf(2, subject.key);
-  return currentNode(route) || ROUTES.filter((r) => r.grade === 2).map(currentNode).find(Boolean) || null;
+  // 按星期轮换科目，推荐所选年级的下一关（该年级通关完回退另一年级）
+  return pickDailyNode(ROUTES, state.stars, gradeLevel(), new Date().getDay());
+}
+
+// 首次打开选择开始级别（新用户才弹，老用户默认二年级不打扰）
+function renderLevelChoice() {
+  app.innerHTML = `
+  <section class="map-screen level-screen" aria-label="选择开始级别">
+    <img class="map-bg" src="./assets/island-map.svg" alt="">
+    <div class="level-panel">
+      <h1>🫧 欢迎来到学习小岛！</h1>
+      <p class="level-sub">先选一个开始级别吧，每日任务会按这个年级推荐关卡。</p>
+      <div class="level-cards">
+        <button type="button" class="level-card g1" data-action="choose-level" data-grade="1">
+          <span class="level-emoji">🌱</span>
+          <span class="level-name">一年级</span>
+          <span class="level-desc">拼音、20 以内加减、英语启蒙，从一年级岛出发</span>
+        </button>
+        <button type="button" class="level-card g2" data-action="choose-level" data-grade="2">
+          <span class="level-emoji">🚀</span>
+          <span class="level-name">二年级</span>
+          <span class="level-desc">乘法口诀、识字阅读、英语进阶，从二年级岛出发</span>
+        </button>
+      </div>
+      <p class="level-note">选错没关系，家长页里随时能改；两个岛都能点进去玩。三至六年级岛还在建设中，地图上灰色加锁。</p>
+    </div>
+  </section>`;
 }
 
 function renderHome() {
@@ -253,7 +281,7 @@ function renderHome() {
   app.innerHTML = `
   <section class="map-screen" aria-label="年级岛屿地图">
     <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿">
-    <div class="glow-ring"></div>
+    <div class="glow-ring grade-${gradeLevel()}"></div>
     ${sparkles}
     <div class="hud">
       <span class="pill title-pill">🫧 Zoe · ${esc(titleFor(state.points))}</span>
@@ -263,13 +291,13 @@ function renderHome() {
       <span class="pill">🔥 ${state.streakDays} 天</span>
     </div>
     ${ISLANDS.map((island) => `
-      <button type="button" class="island-btn ${island.locked ? "locked" : ""}" style="${island.style}"
+      <button type="button" class="island-btn ${island.locked ? "locked" : ""} ${island.grade === gradeLevel() ? "current" : ""}" style="${island.style}"
         data-action="${island.locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
         aria-label="${island.label}">
-        <span class="island-label">${island.label}</span>
+        <span class="island-label">${island.grade === gradeLevel() ? "⭐ " : ""}${island.label}</span>
       </button>`).join("")}
     <aside class="daily-bubble">
-      <h3>📋 今日任务</h3>
+      <h3>📋 ${gradeName()}今日任务</h3>
       <ul>
         <li class="${d.newDone ? "done" : ""}">新学一关${rec ? `：${SUBJECTS.find((s) => s.key === rec.subject).name}「${esc(rec.title)}」` : ""}</li>
         <li class="${d.reviewDone ? "done" : ""}">复习错题${due > 0 ? `（${due} 道到期）` : ""}</li>
@@ -1429,6 +1457,11 @@ function renderParent() {
       <div class="parent-card">
         <h3>⚙️ 设置与数据</h3>
         <p>进度保存在这台设备的浏览器里。换设备前请先导出，到了新设备再导入。</p>
+        <p>开始级别（每日任务与默认年级岛）：<strong>${gradeName()}</strong></p>
+        <div class="parent-actions">
+          <button type="button" class="ghost-btn" data-action="set-level" data-grade="1">${gradeLevel() === 1 ? "🌱 一年级（当前）" : "🌱 改为一年级"}</button>
+          <button type="button" class="ghost-btn" data-action="set-level" data-grade="2">${gradeLevel() === 2 ? "🚀 二年级（当前）" : "🚀 改为二年级"}</button>
+        </div>
         <div class="parent-actions">
           <button type="button" class="ghost-btn" data-action="toggle-mute">${state.muted ? "🔇 音效已关（点开）" : "🔊 音效已开（点关）"}</button>
           <button type="button" class="ghost-btn" data-action="export-progress">⬇️ 导出进度</button>
@@ -1450,6 +1483,8 @@ function renderParent() {
       const data = JSON.parse(await file.text());
       if (typeof data !== "object" || data === null || !("points" in data)) throw new Error("bad");
       state = { ...defaultState(), ...data };
+      state.gradeLevel = resolveGradeLevel(state) ?? 2;
+      viewGrade = gradeLevel();
       sound.setEnabled(!state.muted);
       save();
       toast("进度导入成功 ✅");
@@ -1536,6 +1571,24 @@ app.addEventListener("click", (event) => {
   if (!el) return;
   const action = el.dataset.action;
   switch (action) {
+    case "choose-level": {
+      state.gradeLevel = Number(el.dataset.grade) === 1 ? 1 : 2;
+      viewGrade = gradeLevel();
+      save();
+      sound.play("fanfare");
+      toast(`从${gradeName()}岛出发啦！🎉`);
+      renderHome();
+      break;
+    }
+    case "set-level": {
+      state.gradeLevel = Number(el.dataset.grade) === 1 ? 1 : 2;
+      viewGrade = gradeLevel();
+      save();
+      sound.play("tap");
+      toast(`开始级别已改为${gradeName()}，进度不会清零 ✅`);
+      renderParent();
+      break;
+    }
     case "go-home": sound.play("tap"); session = null; poetryGame = null; stopSudokuTimer(); window.speechSynthesis?.cancel(); renderHome(); break;
     case "open-grade": sound.play("tap"); renderRoute(Number(el.dataset.grade), viewSubject); break;
     case "locked-island":
@@ -1553,7 +1606,7 @@ app.addEventListener("click", (event) => {
         if (rec) { startNode(rec.id, "new"); break; }
       }
       if (!state.daily.reviewDone && (dueWrong().length || unlitCards().length)) { startReview(); break; }
-      renderRoute(2, viewSubject);
+      renderRoute(gradeLevel(), viewSubject);
       toast("自选一关开始吧！");
       break;
     }
@@ -1715,7 +1768,7 @@ app.addEventListener("click", (event) => {
         state.migrated = true;
         save();
         toast("进度已重置");
-        renderHome();
+        renderLevelChoice();
       }
       break;
     default: break;
@@ -1744,5 +1797,11 @@ if ("serviceWorker" in navigator) {
 }
 
 ensureDaily();
-save();
-renderHome();
+if (needsLevelChoice(state)) {
+  renderLevelChoice();
+} else {
+  if (state.gradeLevel !== 1 && state.gradeLevel !== 2) state.gradeLevel = 2;
+  viewGrade = gradeLevel();
+  save();
+  renderHome();
+}

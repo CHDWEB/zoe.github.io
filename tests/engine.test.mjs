@@ -3,6 +3,7 @@ import {
   starsFor, questionPoints, streakBonus, completionPoints, titleFor,
   nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
   dailyCardReward, chestCardFor, nextUnownedCard, rolloverDaily,
+  hasProgress, needsLevelChoice, resolveGradeLevel, pickDailyNode,
 } from "../src/engine.mjs";
 
 // 星级
@@ -106,5 +107,34 @@ assert.equal(chestCardFor("c2", fakeCards, new Set(["c1"])), "c2");
 assert.equal(chestCardFor("c1", fakeCards, new Set(["c1"])), "c2");
 assert.equal(chestCardFor("c1", fakeCards, new Set(["c1", "c2", "c3"])), null);
 assert.equal(nextUnownedCard(fakeCards, new Set(["c1", "c2", "c3"])), null);
+
+// 开始级别：新用户需选择，老用户（有进度）默认二年级不打扰
+const freshState = { points: 0, stars: {}, cards: {}, wrong: [], sudoku: {}, poetry: { games: 0 } };
+assert.equal(hasProgress(freshState), false);
+assert.equal(needsLevelChoice(freshState), true);
+assert.equal(resolveGradeLevel(freshState), null);
+assert.equal(needsLevelChoice({ ...freshState, gradeLevel: 1 }), false);
+assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: 1 }), 1);
+const veteran = { ...freshState, points: 320, stars: { "g2-math-1": 3 } };
+assert.equal(hasProgress(veteran), true);
+assert.equal(needsLevelChoice(veteran), false);
+assert.equal(resolveGradeLevel(veteran), 2);
+assert.equal(resolveGradeLevel({ ...freshState, cards: { c1: { lit: true } } }), 2);
+
+// 每日推荐按所选年级取关，科目轮换，所选年级通关完回退另一年级
+const mkRoute = (grade, subject, ids) => ({ grade, subject, nodes: ids.map((id) => ({ id })) });
+const fakeRoutes = [
+  mkRoute(1, "chinese", ["a1", "a2"]), mkRoute(1, "math", ["b1", "b2"]),
+  mkRoute(2, "chinese", ["c1", "c2"]), mkRoute(2, "math", ["d1", "d2"]),
+];
+assert.equal(pickDailyNode(fakeRoutes, {}, 1, 0).id, "a1");
+assert.equal(pickDailyNode(fakeRoutes, {}, 1, 1).id, "b1");
+assert.equal(pickDailyNode(fakeRoutes, {}, 2, 0).id, "c1");
+assert.equal(pickDailyNode(fakeRoutes, { a1: 3 }, 1, 0).id, "a2");
+const g1Done = { a1: 3, a2: 3, b1: 3, b2: 3 };
+assert.equal(pickDailyNode(fakeRoutes, g1Done, 1, 0).id, "c1");
+const allDone = { ...g1Done, c1: 3, c2: 3, d1: 3, d2: 3 };
+assert.equal(pickDailyNode(fakeRoutes, allDone, 1, 0), null);
+assert.equal(pickDailyNode(fakeRoutes, allDone, 2, 0), null);
 
 console.log("engine tests ok");
