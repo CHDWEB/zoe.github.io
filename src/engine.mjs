@@ -54,6 +54,8 @@ export const POINTS = {
   shinyCard: 50,
   poetryDaily: 10, // 每日一诗读完奖励（每天一次）
   poetryGame: 10,  // 诗词小游戏一局答对过半的完成奖励
+  wenyanDaily: 10, // 文言文每日一句读完奖励（每天一次，与每日一诗独立记账）
+  wenyanGame: 10,  // 文言文小游戏一局答对过半的完成奖励
 };
 
 // 下一张未获得的动物卡（按卡序），集齐返回 null。
@@ -182,7 +184,20 @@ export function todayStr(now = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-// ---- 开始级别（一年级/二年级）----
+// ---- 开始级别（一年级至六年级，向下兼容解锁）----
+// 选 N 年级解锁 1–N 号岛；家长页可改级别，不清进度。
+export const MIN_GRADE = 1;
+export const MAX_GRADE = 6;
+
+export function isValidGradeLevel(g) {
+  return Number.isInteger(g) && g >= MIN_GRADE && g <= MAX_GRADE;
+}
+
+// 年级岛是否解锁：年级 ≤ 所选级别即开放（向下兼容）。
+export function isGradeUnlocked(grade, gradeLevel) {
+  return isValidGradeLevel(grade) && isValidGradeLevel(gradeLevel) && grade <= gradeLevel;
+}
+
 // 是否已有学习进度：积分、星星、动物卡、错题、数独、诗词任一有记录。
 export function hasProgress(state) {
   if (!state) return false;
@@ -192,25 +207,28 @@ export function hasProgress(state) {
     || (state.wrong || []).length > 0
     || Object.keys(state.sudoku || {}).length > 0
     || (state.poetry?.games || 0) > 0
-    || Boolean(state.poetry?.dailyReadDate);
+    || Boolean(state.poetry?.dailyReadDate)
+    || (state.wenyan?.games || 0) > 0
+    || Boolean(state.wenyan?.dailyReadDate);
 }
 
 // 首次打开且无任何进度才需要选级别；老用户不打扰。
 export function needsLevelChoice(state) {
-  return state?.gradeLevel !== 1 && state?.gradeLevel !== 2 && !hasProgress(state);
+  return !isValidGradeLevel(state?.gradeLevel) && !hasProgress(state);
 }
 
 // 已选级别直接用；老用户（有进度未选）默认二年级；新用户返回 null 待选择。
 export function resolveGradeLevel(state) {
-  if (state?.gradeLevel === 1 || state?.gradeLevel === 2) return state.gradeLevel;
+  if (isValidGradeLevel(state?.gradeLevel)) return state.gradeLevel;
   return hasProgress(state) ? 2 : null;
 }
 
 // 每日任务新学推荐：从所选年级按星期轮换科目，取该科下一个已解锁未通关节点；
-// 该年级全部通关则回退另一年级；全通关返回 null。
+// 该年级全部通关则逐级回退低年级未通关（不推荐高于所选级别的锁定年级）；
+// 全部通关返回 null（走自选流程）。
 // routes: [{ grade, subject, nodes: [{ id, indexInRoute }] }]，stars: nodeId -> 星级
 export function pickDailyNode(routes, stars, gradeLevel, dayIndex = 0) {
-  const grade = gradeLevel === 1 ? 1 : 2;
+  const grade = isValidGradeLevel(gradeLevel) ? gradeLevel : 2;
   const pickFromGrade = (g) => {
     const gradeRoutes = (routes || []).filter((r) => r.grade === g);
     if (!gradeRoutes.length) return null;
@@ -223,5 +241,21 @@ export function pickDailyNode(routes, stars, gradeLevel, dayIndex = 0) {
     }
     return null;
   };
-  return pickFromGrade(grade) || pickFromGrade(grade === 1 ? 2 : 1);
+  for (let g = grade; g >= MIN_GRADE; g -= 1) {
+    const node = pickFromGrade(g);
+    if (node) return node;
+  }
+  return null;
+}
+
+// ---- 首页地图拖动平移 ----
+// 画布比屏幕大一圈（CSS .map-pan inset:-9%），平移量钳制在溢出范围内，
+// 拖不出画面；位移超过阈值算拖动（松手不误触岛屿点击），小位移仍算点击。
+export const MAP_DRAG_THRESHOLD_PX = 8;
+export function isDragDistance(dx, dy, threshold = MAP_DRAG_THRESHOLD_PX) {
+  return Math.hypot(dx, dy) > threshold;
+}
+export function clampPan(x, y, maxX, maxY) {
+  const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+  return { x: clamp(x, Math.max(0, maxX)), y: clamp(y, Math.max(0, maxY)) };
 }

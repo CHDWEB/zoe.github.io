@@ -406,3 +406,45 @@ canvas#burst-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 
 .level-name { font-size: 36px; font-weight: 900; color: #173f35; }
 .level-desc { font-size: 18px; line-height: 1.5; color: #33565e; }
 .level-note { margin-top: 24px; font-size: 17px; color: #6b7d83; line-height: 1.6; }
+
+/* ---------- 三至六年级：发光圈定位与六档级别选择 ---------- */
+.glow-ring.grade-3 { left: 47%; top: 49%; width: 29%; }
+.glow-ring.grade-4 { left: 72%; top: 37%; width: 24%; }
+.glow-ring.grade-5 { left: 57%; top: 15%; width: 25%; }
+.glow-ring.grade-6 { left: 80%; top: 2%; width: 18%; }
+.level-panel { max-width: 1040px; }
+.level-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.level-card { flex: none; max-width: none; padding: 20px 14px; }
+.level-card .level-emoji { font-size: 46px; }
+.level-card .level-name { font-size: 30px; }
+.level-card .level-desc { font-size: 16px; }
+.level-card.g3 { background: linear-gradient(160deg, #e2f4e4, #c8eac9); border-color: #43a047; }
+.level-card.g4 { background: linear-gradient(160deg, #e0f2f1, #bfe8e2); border-color: #26a69a; }
+.level-card.g5 { background: linear-gradient(160deg, #f3e8fd, #e2ccf7); border-color: #8e5fc0; }
+.level-card.g6 { background: linear-gradient(160deg, #fff3d6, #ffe1a8); border-color: #e8a93d; }
+@media (max-width: 760px) {
+  .level-cards { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* ---------- 文言文专区 ---------- */
+.map-corner { flex-wrap: wrap; justify-content: flex-end; max-width: 72%; }
+.wenyan-daily-text { font-size: 40px; line-height: 1.5; }
+.wenyan-sentences { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+.wenyan-sentence { border-bottom: 1px dashed #e3d3a1; padding-bottom: 10px; }
+.wenyan-line { text-align: left; width: 100%; }
+.wenyan-translation { margin: 6px 4px 0; font-size: 19px; line-height: 1.55; color: #5d6d74; }
+.wenyan-keywords { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 4px 0; }
+.keyword-chip {
+  background: #e3f0ff; border: 2px solid #8db8e8; color: #0b4f6c;
+  border-radius: 999px; padding: 5px 16px; font-size: 17px; font-weight: 800;
+  font-family: inherit; cursor: pointer;
+}
+.keyword-chip:active { transform: translateY(2px); }
+
+/* ---------- 首页地图拖动平移 ---------- */
+.map-pan {
+  position: absolute; inset: -9%; z-index: 1;
+  cursor: grab; touch-action: none;
+}
+.map-pan.grabbing { cursor: grabbing; }
+.map-pan .map-bg { pointer-events: none; }

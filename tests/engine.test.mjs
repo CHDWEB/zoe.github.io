@@ -3,7 +3,8 @@ import {
   starsFor, questionPoints, streakBonus, completionPoints, titleFor,
   nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
   dailyCardReward, chestCardFor, nextUnownedCard, rolloverDaily,
-  hasProgress, needsLevelChoice, resolveGradeLevel, pickDailyNode,
+  hasProgress, needsLevelChoice, resolveGradeLevel, pickDailyNode, isGradeUnlocked, isValidGradeLevel,
+  isDragDistance, clampPan,
 } from "../src/engine.mjs";
 
 // 星级
@@ -132,9 +133,48 @@ assert.equal(pickDailyNode(fakeRoutes, {}, 1, 1).id, "b1");
 assert.equal(pickDailyNode(fakeRoutes, {}, 2, 0).id, "c1");
 assert.equal(pickDailyNode(fakeRoutes, { a1: 3 }, 1, 0).id, "a2");
 const g1Done = { a1: 3, a2: 3, b1: 3, b2: 3 };
-assert.equal(pickDailyNode(fakeRoutes, g1Done, 1, 0).id, "c1");
+// 一年级通关完不推荐锁定的二年级（向下兼容解锁，推荐不越级）
+assert.equal(pickDailyNode(fakeRoutes, g1Done, 1, 0), null);
 const allDone = { ...g1Done, c1: 3, c2: 3, d1: 3, d2: 3 };
 assert.equal(pickDailyNode(fakeRoutes, allDone, 1, 0), null);
 assert.equal(pickDailyNode(fakeRoutes, allDone, 2, 0), null);
+
+// 向下兼容解锁：选 6 全解锁、选 5 解锁 1-5、选 1 只解锁 1
+for (let g = 1; g <= 6; g += 1) assert.equal(isGradeUnlocked(g, 6), true);
+for (let g = 1; g <= 5; g += 1) assert.equal(isGradeUnlocked(g, 5), true);
+assert.equal(isGradeUnlocked(6, 5), false);
+assert.equal(isGradeUnlocked(1, 1), true);
+for (let g = 2; g <= 6; g += 1) assert.equal(isGradeUnlocked(g, 1), false);
+assert.equal(isGradeUnlocked(3, 2), false);
+assert.equal(isValidGradeLevel(6), true);
+assert.equal(isValidGradeLevel(0), false);
+assert.equal(isValidGradeLevel(7), false);
+assert.equal(isValidGradeLevel(null), false);
+assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: 6 }), 6);
+assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: 5 }), 5);
+assert.equal(needsLevelChoice({ ...freshState, gradeLevel: 4 }), false);
+
+// 每日推荐按所选年级取关（3-6 年级），通关完逐级回退低年级
+const fakeRoutes36 = [3, 4, 5, 6].flatMap((g) => [
+  mkRoute(g, "chinese", [`g${g}a1`, `g${g}a2`]),
+  mkRoute(g, "math", [`g${g}b1`, `g${g}b2`]),
+]);
+const allRoutes = [...fakeRoutes, ...fakeRoutes36];
+assert.equal(pickDailyNode(allRoutes, {}, 6, 0).id, "g6a1");
+assert.equal(pickDailyNode(allRoutes, {}, 5, 1).id, "g5b1");
+assert.equal(pickDailyNode(allRoutes, {}, 3, 0).id, "g3a1");
+const g6Done = { g6a1: 3, g6a2: 3, g6b1: 3, g6b2: 3 };
+assert.equal(pickDailyNode(allRoutes, g6Done, 6, 0).id, "g5a1");
+assert.equal(pickDailyNode(allRoutes, g6Done, 5, 0).id, "g5a1");
+
+// 地图拖动：小位移算点击、超阈值算拖动；平移钳制在边界内
+assert.equal(isDragDistance(0, 0), false);
+assert.equal(isDragDistance(3, 4), false);
+assert.equal(isDragDistance(8, 0), false);
+assert.equal(isDragDistance(9, 0), true);
+assert.equal(isDragDistance(20, 20), true);
+assert.deepEqual(clampPan(10, -10, 60, 45), { x: 10, y: -10 });
+assert.deepEqual(clampPan(999, -999, 60, 45), { x: 60, y: -45 });
+assert.deepEqual(clampPan(-999, 999, 60, 45), { x: -60, y: 45 });
 
 console.log("engine tests ok");

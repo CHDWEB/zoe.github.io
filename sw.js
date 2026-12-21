@@ -1,4 +1,4 @@
-const CACHE_NAME = "zoe-learning-v12";
+const CACHE_NAME = "zoe-learning-v13";
 const ASSETS = [
   "./",
   "./index.html",
@@ -13,6 +13,14 @@ const ASSETS = [
   "./src/content/science.mjs",
   "./src/content/logic.mjs",
   "./src/content/cards.mjs",
+  "./src/content/cards-extra.mjs",
+  "./src/content/grade3.mjs",
+  "./src/content/grade4.mjs",
+  "./src/content/grade5.mjs",
+  "./src/content/grade6.mjs",
+  "./src/content/wenyan-data.mjs",
+  "./src/content/wenyan-famous.mjs",
+  "./src/wenyan.mjs",
   "./src/content/char-data.mjs",
   "./src/content/word-data.mjs",
   "./src/poetry.mjs",

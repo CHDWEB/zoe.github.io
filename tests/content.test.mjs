@@ -20,8 +20,22 @@ const EXPECTED = {
   "g1-logic": 14, "g2-logic": 16,
   "g1-olympiad": 12, "g2-olympiad": 16,
 };
-assert.equal(NODES.length, 282, `节点总数应为 282，实际 ${NODES.length}`);
-assert.equal(new Set(NODES.map((n) => n.id)).size, 282, "节点 id 不应重复");
+for (const g of [3, 4, 5, 6]) {
+  EXPECTED[`g${g}-chinese`] = 34;
+  EXPECTED[`g${g}-math`] = 30;
+  EXPECTED[`g${g}-english`] = 22;
+  EXPECTED[`g${g}-bio`] = 14;
+  EXPECTED[`g${g}-geo`] = 12;
+  EXPECTED[`g${g}-logic`] = 14;
+  EXPECTED[`g${g}-olympiad`] = 14;
+}
+assert.equal(ROUTES.length, 42, `路线应为 42 条，实际 ${ROUTES.length}`);
+assert.equal(NODES.length, 842, `节点总数应为 842，实际 ${NODES.length}`);
+assert.equal(new Set(NODES.map((n) => n.id)).size, 842, "节点 id 不应重复");
+for (const g of [1, 2, 3, 4, 5, 6]) {
+  const count = NODES.filter((n) => n.grade === g).length;
+  assert.equal(count, g <= 2 ? (g === 1 ? 128 : 154) : 140, `${g} 年级节点数异常：${count}`);
+}
 for (const route of ROUTES) {
   assert.equal(route.nodes.length, EXPECTED[route.key],
     `${route.key} 应有 ${EXPECTED[route.key]} 个节点，实际 ${route.nodes.length}`);
@@ -58,13 +72,15 @@ for (const node of NODES) {
       assert.ok(q.options.map(String).includes(String(q.answer)),
         `${node.id} 答案不在选项内：${q.prompt} 答案=${q.answer} 选项=${q.options.join("/")}`);
       assert.ok(q.explain && String(q.explain).trim(), `${node.id} 缺讲解：${q.prompt}`);
+      if (node.grade >= 3) assert.ok(q.hint && String(q.hint).trim(), `${node.id} 缺提示：${q.prompt}`);
     }
   }
 }
 
-// 动物卡 48 张，稀有度 30/12/6，栖息地 6 组各 8，问题完整
-assert.equal(CARDS.length, 48);
-assert.equal(new Set(CARDS.map((c) => c.id)).size, 48);
+// 动物卡 96 张（原 48 + 新增 48），稀有度 60/24/12，栖息地 12 组各 8，问题完整
+assert.equal(CARDS.length, 96);
+assert.equal(new Set(CARDS.map((c) => c.id)).size, 96);
+assert.equal(new Set(CARDS.map((c) => c.name)).size, 96, "动物卡物种不应重复");
 const rarity = { common: 0, rare: 0, shiny: 0 };
 const habitats = {};
 for (const card of CARDS) {
@@ -79,15 +95,20 @@ for (const card of CARDS) {
   assert.ok(q.options.includes(q.answer), `${card.id} 问题答案不在选项内`);
   assert.ok(q.hint && q.explain, `${card.id} 问题缺线索或讲解`);
 }
-assert.deepEqual(rarity, { common: 30, rare: 12, shiny: 6 });
-assert.equal(Object.keys(habitats).length, 6);
+assert.deepEqual(rarity, { common: 60, rare: 24, shiny: 12 });
+assert.equal(Object.keys(habitats).length, 12);
 assert.ok(Object.values(habitats).every((n) => n === 8), `栖息地分组应各 8 张：${JSON.stringify(habitats)}`);
 
-// 宝箱关恰好 48 个且各绑一张不重复的卡
-assert.equal(CHEST_COUNT, 48);
+// 宝箱关恰好 96 个且各绑一张不重复的卡（一二年级 48 + 三至六年级 48）
+assert.equal(CHEST_COUNT, 96);
 const chestNodes = NODES.filter((n) => n.chest);
-assert.equal(chestNodes.length, 48);
-assert.equal(new Set(chestNodes.map((n) => n.cardId)).size, 48);
+assert.equal(chestNodes.length, 96);
+assert.equal(new Set(chestNodes.map((n) => n.cardId)).size, 96);
+assert.equal(chestNodes.filter((n) => n.grade <= 2).length, 48);
+assert.equal(chestNodes.filter((n) => n.grade >= 3).length, 48);
+for (const g of [3, 4, 5, 6]) {
+  assert.equal(chestNodes.filter((n) => n.grade === g).length, 12, `${g} 年级宝箱应为 12 个`);
+}
 assert.ok(chestNodes.every((n) => CARDS.some((c) => c.id === n.cardId)));
 
 console.log(`content tests ok: ${NODES.length} nodes, ${CARDS.length} cards, ${CHEST_COUNT} chests`);

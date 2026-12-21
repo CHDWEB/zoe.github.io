@@ -3,7 +3,8 @@ import {
   titleFor, starsFor, questionPoints, streakBonus, completionPoints, POINTS,
   nextReview, newWrongEntry, placementPassed, PLACEMENT_MAX_SKIP,
   nextStreakDays, todayStr, dailyCardReward, chestCardFor, rolloverDaily, nextUnownedCard,
-  needsLevelChoice, resolveGradeLevel, pickDailyNode,
+  needsLevelChoice, resolveGradeLevel, pickDailyNode, isGradeUnlocked, isValidGradeLevel,
+  isDragDistance, clampPan,
 } from "./engine.mjs";
 import {
   createSudokuGame, listSudokuPuzzles, findConflicts, isSolved, cellKey,
@@ -11,6 +12,9 @@ import {
 import { createSoundController } from "./sound.mjs";
 import { POEMS, FAMOUS_POEMS, FEIHUA_CHARS } from "./content/poetry-data.mjs";
 import { dailyPoem, makePoetryRound, searchLocalPoems, rankPoetryResults, dedupeSimilarPoems } from "./poetry.mjs";
+import { DAILY_WENYAN, DUANJU_POOL, SHICI_POOL, FANYI_POOL } from "./content/wenyan-data.mjs";
+import { WENYAN_FAMOUS, FAMOUS_TRANSLATIONS } from "./content/wenyan-famous.mjs";
+import { dailyWenyan, makeWenyanRound } from "./wenyan.mjs";
 
 const SAVE_KEY = "zoe-learning-v2";
 const app = document.querySelector("#app");
@@ -38,7 +42,8 @@ function defaultState() {
     pendingDailyCards: 0, // 往日完成今日任务但没领、结转待补领的动物卡数
     sudoku: {},          // "6-1"/"9-81" -> { stars, bestSeconds }
     poetry: { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 },
-    gradeLevel: null, // 开始级别 1/2，首次打开选择；老用户默认 2
+    wenyan: { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 },
+    gradeLevel: null, // 开始级别 1-6，首次打开选择；老用户默认 2。选 N 解锁 1-N 岛
     muted: false,
     migrated: false,
     habitatBonusGiven: [],
@@ -226,43 +231,99 @@ function checkHabitatBonus() {
 const ISLANDS = [
   { grade: 1, label: "一年级岛", style: "left:0%;bottom:0%;width:29%;height:40%;z-index:4" },
   { grade: 2, label: "二年级岛", style: "left:11%;top:27%;width:35%;height:44%;z-index:5" },
-  { grade: 3, label: "三年级岛 🔒", style: "left:44%;top:46%;width:35%;height:38%;z-index:4", locked: true },
-  { grade: 4, label: "四年级岛 🔒", style: "left:69%;top:34%;width:30%;height:36%;z-index:4", locked: true },
-  { grade: 5, label: "五年级岛 🔒", style: "left:54%;top:13%;width:31%;height:34%;z-index:4", locked: true },
-  { grade: 6, label: "六年级岛 🔒", style: "left:78%;top:0%;width:22%;height:32%;z-index:4", locked: true },
+  { grade: 3, label: "三年级岛", style: "left:44%;top:46%;width:35%;height:38%;z-index:4" },
+  { grade: 4, label: "四年级岛", style: "left:69%;top:34%;width:30%;height:36%;z-index:4" },
+  { grade: 5, label: "五年级岛", style: "left:54%;top:13%;width:31%;height:34%;z-index:4" },
+  { grade: 6, label: "六年级岛", style: "left:78%;top:0%;width:22%;height:32%;z-index:4" },
 ];
+const GRADE_EMOJI = { 1: "🌱", 2: "🚀", 3: "🌳", 4: "⛵", 5: "🔭", 6: "🏆" };
+const GRADE_DESC = {
+  1: "拼音、20 以内加减、英语启蒙",
+  2: "乘法口诀、识字阅读、英语进阶",
+  3: "段落阅读、万以内加减、分数初步",
+  4: "大数认识、小数、省份地理",
+  5: "小数乘除、简易方程、名著阅读",
+  6: "分数百分数、比例圆、文言文入门",
+};
 
-function gradeLevel() { return state.gradeLevel === 1 ? 1 : 2; }
-function gradeName(g = gradeLevel()) { return g === 1 ? "一年级" : "二年级"; }
+function gradeLevel() { return isValidGradeLevel(state.gradeLevel) ? state.gradeLevel : 2; }
+function gradeName(g = gradeLevel()) { return `${["一", "二", "三", "四", "五", "六"][g - 1]}年级`; }
 
 function recommendedNode() {
-  // 按星期轮换科目，推荐所选年级的下一关（该年级通关完回退另一年级）
+  // 按星期轮换科目，推荐所选年级的下一关（该年级通关完逐级回退低年级）
   return pickDailyNode(ROUTES, state.stars, gradeLevel(), new Date().getDay());
 }
 
 // 首次打开选择开始级别（新用户才弹，老用户默认二年级不打扰）
+// 向下兼容：选 N 年级解锁 1-N 号岛，家长页可改。
 function renderLevelChoice() {
   app.innerHTML = `
   <section class="map-screen level-screen" aria-label="选择开始级别">
     <img class="map-bg" src="./assets/island-map.svg" alt="">
     <div class="level-panel">
       <h1>🫧 欢迎来到学习小岛！</h1>
-      <p class="level-sub">先选一个开始级别吧，每日任务会按这个年级推荐关卡。</p>
+      <p class="level-sub">先选一个开始级别吧：选几年级，就解锁一到几年级的岛，每日任务也会按这个年级推荐关卡。</p>
       <div class="level-cards">
-        <button type="button" class="level-card g1" data-action="choose-level" data-grade="1">
-          <span class="level-emoji">🌱</span>
-          <span class="level-name">一年级</span>
-          <span class="level-desc">拼音、20 以内加减、英语启蒙，从一年级岛出发</span>
-        </button>
-        <button type="button" class="level-card g2" data-action="choose-level" data-grade="2">
-          <span class="level-emoji">🚀</span>
-          <span class="level-name">二年级</span>
-          <span class="level-desc">乘法口诀、识字阅读、英语进阶，从二年级岛出发</span>
-        </button>
+        ${[1, 2, 3, 4, 5, 6].map((g) => `
+        <button type="button" class="level-card g${g}" data-action="choose-level" data-grade="${g}">
+          <span class="level-emoji">${GRADE_EMOJI[g]}</span>
+          <span class="level-name">${gradeName(g)}</span>
+          <span class="level-desc">${GRADE_DESC[g]}，解锁 1–${g} 号岛</span>
+        </button>`).join("")}
       </div>
-      <p class="level-note">选错没关系，家长页里随时能改；两个岛都能点进去玩。三至六年级岛还在建设中，地图上灰色加锁。</p>
+      <p class="level-note">选错没关系，家长页里随时能改级别，进度不会清零。</p>
     </div>
   </section>`;
+}
+
+// 地图拖动平移：Pointer Events 同时支持鼠标拖拽与 iPad 触摸；
+// 画布放大一圈留出平移空间，钳制在溢出范围内；拖动后松手不误触点击。
+let mapPan = { x: 0, y: 0 };
+let mapDragMoved = false;
+
+function bindMapPan() {
+  const pan = app.querySelector("#map-pan");
+  if (!pan) return;
+  let dragging = null;
+  pan.addEventListener("pointerdown", (event) => {
+    dragging = {
+      id: event.pointerId,
+      startX: event.clientX, startY: event.clientY,
+      panX: mapPan.x, panY: mapPan.y,
+    };
+    mapDragMoved = false;
+    pan.setPointerCapture?.(event.pointerId);
+  });
+  pan.addEventListener("pointermove", (event) => {
+    if (!dragging || event.pointerId !== dragging.id) return;
+    const dx = event.clientX - dragging.startX;
+    const dy = event.clientY - dragging.startY;
+    if (isDragDistance(dx, dy)) {
+      mapDragMoved = true;
+      pan.classList.add("grabbing");
+    }
+    if (!mapDragMoved) return;
+    const maxX = window.innerWidth * 0.09;
+    const maxY = window.innerHeight * 0.09;
+    mapPan = clampPan(dragging.panX + dx, dragging.panY + dy, maxX, maxY);
+    pan.style.transform = `translate(${mapPan.x}px, ${mapPan.y}px)`;
+  });
+  const endDrag = (event) => {
+    if (!dragging || event.pointerId !== dragging.id) return;
+    dragging = null;
+    pan.classList.remove("grabbing");
+    // mapDragMoved 保持到随后的 click 被拦截后清除
+    setTimeout(() => { mapDragMoved = false; }, 0);
+  };
+  pan.addEventListener("pointerup", endDrag);
+  pan.addEventListener("pointercancel", endDrag);
+  pan.addEventListener("click", (event) => {
+    if (mapDragMoved) {
+      event.stopPropagation();
+      event.preventDefault();
+      mapDragMoved = false;
+    }
+  }, true);
 }
 
 function renderHome() {
@@ -280,7 +341,8 @@ function renderHome() {
   }).join("");
   app.innerHTML = `
   <section class="map-screen" aria-label="年级岛屿地图">
-    <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿">
+    <div class="map-pan" id="map-pan" style="transform: translate(${mapPan.x}px, ${mapPan.y}px)">
+    <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿" draggable="false">
     <div class="glow-ring grade-${gradeLevel()}"></div>
     ${sparkles}
     <div class="hud">
@@ -290,12 +352,16 @@ function renderHome() {
       <span class="pill">🃏 ${ownedCards()}/${CARDS.length}</span>
       <span class="pill">🔥 ${state.streakDays} 天</span>
     </div>
-    ${ISLANDS.map((island) => `
-      <button type="button" class="island-btn ${island.locked ? "locked" : ""} ${island.grade === gradeLevel() ? "current" : ""}" style="${island.style}"
-        data-action="${island.locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
-        aria-label="${island.label}">
-        <span class="island-label">${island.grade === gradeLevel() ? "⭐ " : ""}${island.label}</span>
-      </button>`).join("")}
+    ${ISLANDS.map((island) => {
+      const locked = !isGradeUnlocked(island.grade, gradeLevel());
+      return `
+      <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === gradeLevel() ? "current" : ""}" style="${island.style}"
+        data-action="${locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
+        aria-label="${island.label}${locked ? "（未解锁）" : ""}">
+        <span class="island-label">${island.grade === gradeLevel() ? "⭐ " : ""}${island.label}${locked ? " 🔒" : ""}</span>
+      </button>`;
+    }).join("")}
+    </div>
     <aside class="daily-bubble">
       <h3>📋 ${gradeName()}今日任务</h3>
       <ul>
@@ -316,11 +382,13 @@ function renderHome() {
       <button type="button" class="corner-btn" data-action="open-album">🃏 动物图鉴</button>
       <button type="button" class="corner-btn" data-action="open-review">📝 复习${due > 0 ? ` (${due})` : ""}</button>
       <button type="button" class="corner-btn" data-action="open-poetry">📜 诗词</button>
+      <button type="button" class="corner-btn" data-action="open-wenyan">🏛️ 文言文</button>
       <button type="button" class="corner-btn" data-action="open-sudoku">🧩 数独</button>
     </div>
     <button type="button" class="parent-entry" data-action="parent-hint">家长入口（长按）</button>
   </section>`;
   bindParentLongPress();
+  bindMapPan();
   if (state.migrateBonus && !state.migrateToastShown) {
     state.migrateToastShown = true;
     save();
@@ -365,14 +433,14 @@ function renderRoute(grade = viewGrade, subjectKey = viewSubject) {
   });
   const upDone = route.nodes.slice(0, split).filter((n) => state.stars[n.id]).length;
   const downDone = route.nodes.slice(split).filter((n) => state.stars[n.id]).length;
-  const downLabel = grade === 2 ? "下学期（预习）" : "下学期";
+  const downLabel = grade === gradeLevel() ? "下学期（预习）" : "下学期";
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
   const doneCount = route.nodes.filter((n) => state.stars[n.id]).length;
   app.innerHTML = `
   <section class="page">
     <div class="page-head">
       <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
-      <h1>${grade === 1 ? "🌱 一年级岛" : "🚀 二年级岛"} · ${subject.icon} ${subject.name}</h1>
+      <h1>${GRADE_EMOJI[grade]} ${gradeName(grade)}岛 · ${subject.icon} ${subject.name}</h1>
       <span class="pill">已通关 ${doneCount}/${route.nodes.length}</span>
       <span class="pill">🌸 上学期 ${upDone}/${split}</span>
       <span class="pill">🍂 ${downLabel} ${downDone}/${route.nodes.length - split}</span>
@@ -1249,12 +1317,12 @@ function startPoetryGame(kind) {
 function renderPoetryQuiz() {
   const g = poetryGame;
   const q = g.questions[g.idx];
-  const meta = POETRY_GAMES[g.kind];
+  const meta = POETRY_GAMES[g.kind] || WENYAN_GAMES[g.kind];
   app.innerHTML = `
   <section class="page quiz-page">
     <div class="quiz-head">
       <button type="button" class="back-btn" data-action="poetry-quit">← 退出</button>
-      <span class="quiz-title">📜 ${meta.icon} ${meta.name}</span>
+      <span class="quiz-title">${g.wenyan ? "🏛️" : "📜"} ${meta.icon} ${meta.name}</span>
       <div class="progress-bar"><i style="width:${(g.idx / g.questions.length) * 100}%"></i></div>
       <span class="pill">${g.idx + 1}/${g.questions.length}</span>
       <span class="streak-flame ${g.streak >= 3 ? "big" : ""}">🔥 连对 ${g.streak}</span>
@@ -1323,11 +1391,11 @@ function finishPoetryGame() {
   const stars = starsFor(accuracy);
   let bonus = 0;
   if (g.correct >= 3) {
-    bonus = POINTS.poetryGame;
+    bonus = g.wenyan ? POINTS.wenyanGame : POINTS.poetryGame;
     state.points += bonus;
     g.pointsEarned += bonus;
   }
-  const p = ensurePoetry();
+  const p = g.wenyan ? ensureWenyan() : ensurePoetry();
   p.games += 1;
   p.correct += g.correct;
   p.total += total;
@@ -1338,23 +1406,185 @@ function finishPoetryGame() {
   touchStudyDay();
   save();
   sound.play(stars >= 2 ? "fanfare" : stars >= 1 ? "level" : "wrong");
-  const meta = POETRY_GAMES[g.kind];
+  const meta = POETRY_GAMES[g.kind] || WENYAN_GAMES[g.kind];
   app.innerHTML = `
   <section class="page">
     <div class="result-box">
       <div class="result-stars">${stars > 0 ? "⭐".repeat(stars) + "☆".repeat(3 - stars) : "💪"}</div>
       <h2>${meta.icon} ${meta.name}${stars > 0 ? "闯关成功！" : "差一点点，再来一局"}</h2>
       <p>答对 ${g.correct}/${total} 题，获得 🐾 ${g.pointsEarned} 分${bonus ? `（含完成奖励 +${bonus}）` : ""}</p>
-      <p>现在有 🐾 ${state.points}（${esc(titleFor(state.points))}）· 诗词已玩 ${p.games} 局</p>
+      <p>现在有 🐾 ${state.points}（${esc(titleFor(state.points))}）· ${g.wenyan ? "文言文" : "诗词"}已玩 ${p.games} 局</p>
       <div class="result-actions">
-        <button type="button" class="primary-btn" data-action="poetry-game" data-kind="${g.kind}">再来一局</button>
-        <button type="button" class="ghost-btn" data-action="open-poetry">📜 回诗词小岛</button>
+        <button type="button" class="primary-btn" data-action="${g.wenyan ? "wenyan-game" : "poetry-game"}" data-kind="${g.kind}">再来一局</button>
+        <button type="button" class="ghost-btn" data-action="${g.wenyan ? "open-wenyan" : "open-poetry"}">${g.wenyan ? "🏛️ 回文言文小岛" : "📜 回诗词小岛"}</button>
         <button type="button" class="ghost-btn" data-action="go-home">🗺️ 回地图</button>
       </div>
     </div>
   </section>`;
   if (stars >= 2) particles(window.innerWidth / 2, window.innerHeight * 0.32, stars >= 3 ? 130 : 80);
   poetryGame = null;
+}
+
+
+/* ================= 文言文专区 =================
+   每日一句 / 名篇精读 / 断句挑战 / 实词释义 / 翻译选择。
+   题库分级：三四年级寓言论语短句，五六年级世说新语名篇句，
+   按 gradeLevel 取题，低年级玩简单档不锁。 */
+
+const WENYAN_GAMES = {
+  duanju: { icon: "✂️", name: "断句挑战", desc: "给一句没标点的文言，选出正确断句" },
+  shici: { icon: "🔤", name: "实词释义", desc: "句中标出的词，在这里是什么意思" },
+  fanyi: { icon: "🗣️", name: "翻译选择", desc: "给一句文言，选出正确的白话意思" },
+};
+const WENYAN_POOLS = { duanju: DUANJU_POOL, shici: SHICI_POOL, fanyi: FANYI_POOL };
+
+function ensureWenyan() {
+  if (!state.wenyan) {
+    state.wenyan = { dailyReadDate: "", games: 0, bestStreak: 0, correct: 0, total: 0 };
+  }
+  return state.wenyan;
+}
+
+function renderWenyanHome() {
+  const w = ensureWenyan();
+  const today = dailyWenyan(DAILY_WENYAN, todayStr());
+  const readToday = w.dailyReadDate === todayStr();
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="go-home">← 回地图</button>
+      <h1>🏛️ 文言文小岛</h1>
+      <span class="pill">🐾 ${state.points}</span>
+      ${w.games ? `<span class="pill">已玩 ${w.games} 局 · 最佳连对 🔥 ${w.bestStreak}</span>` : ""}
+    </div>
+    <div class="poetry-menu">
+      <button type="button" class="poetry-card daily" data-action="wenyan-daily">
+        <span class="poetry-card-icon">🌅</span>
+        <span class="poetry-card-name">每日一句</span>
+        <span class="poetry-card-desc">今天是${esc(today.source)}${readToday ? "（已读完 ✅）" : `，读完 🐾 +${POINTS.wenyanDaily}`}</span>
+      </button>
+      <button type="button" class="poetry-card search" data-action="wenyan-famous">
+        <span class="poetry-card-icon">📚</span>
+        <span class="poetry-card-name">名篇精读</span>
+        <span class="poetry-card-desc">木兰诗、陋室铭、爱莲说……逐句对照白话译文</span>
+      </button>
+      ${Object.entries(WENYAN_GAMES).map(([kind, g]) => `
+      <button type="button" class="poetry-card" data-action="wenyan-game" data-kind="${kind}">
+        <span class="poetry-card-icon">${g.icon}</span>
+        <span class="poetry-card-name">${g.name}</span>
+        <span class="poetry-card-desc">${g.desc}（一局 5 题）</span>
+      </button>`).join("")}
+    </div>
+    <p class="poetry-foot">🫧 小泡泡说：古人说话很简短，一个字能顶好几个字，慢慢读就能懂啦！</p>
+  </section>`;
+}
+
+function renderDailyWenyan() {
+  const w = ensureWenyan();
+  const today = dailyWenyan(DAILY_WENYAN, todayStr());
+  const readToday = w.dailyReadDate === todayStr();
+  currentPoemView = { lines: [today.text] };
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="open-wenyan">← 文言文小岛</button>
+      <h1>🏛️ 每日一句</h1>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="poem-scroll">
+      <div class="poem-title wenyan-daily-text">${esc(today.text)}</div>
+      <div class="poem-author">${esc(today.source)}</div>
+      <p class="poem-note">🗣️ 白话意思：${esc(today.meaning)}</p>
+      <p class="poem-note">💡 ${esc(today.note)}</p>
+      <div class="poem-actions">
+        <button type="button" class="primary-btn" data-action="wenyan-speak">🔊 听朗读</button>
+        ${readToday
+          ? `<button type="button" class="ghost-btn" disabled>今天已读完 ✅ 明天再来</button>`
+          : `<button type="button" class="primary-btn" data-action="wenyan-daily-done">我读完啦 🐾 +${POINTS.wenyanDaily}</button>`}
+      </div>
+    </div>
+  </section>`;
+}
+
+// 名篇精读清单：已有 7 篇（译文补在 FAMOUS_TRANSLATIONS）+ 新增初中必背文言文
+function wenyanFamousList() {
+  const old = FAMOUS_POEMS.map((p) => ({
+    title: p.title, author: p.author, dynasty: p.dynasty, note: p.note,
+    sentences: p.lines.map((line, i) => ({
+      text: line,
+      translation: (FAMOUS_TRANSLATIONS[p.title] || [])[i] || "",
+      keywords: [],
+    })),
+  }));
+  return [...old, ...WENYAN_FAMOUS];
+}
+
+let currentWenyanPiece = null;
+
+function renderWenyanFamousList() {
+  const list = wenyanFamousList();
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="open-wenyan">← 文言文小岛</button>
+      <h1>📚 名篇精读</h1>
+      <span class="pill">共 ${list.length} 篇</span>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="poetry-result-list">
+      ${list.map((p, i) => `
+      <button type="button" class="poetry-result" data-action="wenyan-piece" data-index="${i}">
+        <span class="pr-title">《${esc(p.title)}》</span>
+        <span class="pr-meta">${esc(p.dynasty || "")} · ${esc(p.author || "")}</span>
+        <span class="pr-first">${esc(p.sentences[0]?.text || "")}</span>
+      </button>`).join("")}
+    </div>
+  </section>`;
+}
+
+function renderWenyanDetail(piece) {
+  currentWenyanPiece = piece;
+  currentPoemView = { lines: piece.sentences.map((s) => s.text) };
+  app.innerHTML = `
+  <section class="page poetry-page">
+    <div class="page-head">
+      <button type="button" class="back-btn" data-action="wenyan-famous">← 名篇精读</button>
+      <h1>🏛️ ${esc(piece.title)}</h1>
+      <span class="pill">${esc(piece.dynasty || "")} · ${esc(piece.author || "")}</span>
+      <span class="pill">🐾 ${state.points}</span>
+    </div>
+    <div class="poem-scroll long">
+      <div class="poem-title">${esc(piece.title)}</div>
+      <div class="poem-author">${esc(piece.dynasty || "")} · ${esc(piece.author || "")}</div>
+      <div class="wenyan-sentences">
+        ${piece.sentences.map((s, i) => `
+        <div class="wenyan-sentence">
+          <button type="button" class="poem-line wenyan-line" data-action="wenyan-line" data-index="${i}">${esc(s.text)}</button>
+          ${s.translation ? `<p class="wenyan-translation">${esc(s.translation)}</p>` : ""}
+          ${(s.keywords || []).length ? `<div class="wenyan-keywords">${s.keywords.map((k) => `
+            <button type="button" class="keyword-chip" data-action="wenyan-keyword" data-word="${esc(k.word)}" data-meaning="${esc(k.meaning)}">${esc(k.word)}</button>`).join("")}
+          </div>` : ""}
+        </div>`).join("")}
+      </div>
+      ${piece.note ? `<p class="poem-note">💡 ${esc(piece.note)}</p>` : ""}
+      <div class="poem-actions">
+        <button type="button" class="primary-btn" data-action="wenyan-speak-all">🔊 逐句朗读</button>
+      </div>
+      <p class="poem-tip">点任意一句单独听；点蓝色实词看释义。</p>
+    </div>
+  </section>`;
+}
+
+function startWenyanGame(kind) {
+  poetryGame = {
+    kind,
+    wenyan: true,
+    questions: makeWenyanRound(kind, WENYAN_POOLS, gradeLevel(), Math.random, 5),
+    idx: 0, correct: 0, streak: 0, bestStreak: 0, pointsEarned: 0,
+    answered: false, startedAt: Date.now(),
+  };
+  sound.play("tap");
+  renderPoetryQuiz();
 }
 
 /* ================= 图鉴 ================= */
@@ -1457,10 +1687,9 @@ function renderParent() {
       <div class="parent-card">
         <h3>⚙️ 设置与数据</h3>
         <p>进度保存在这台设备的浏览器里。换设备前请先导出，到了新设备再导入。</p>
-        <p>开始级别（每日任务与默认年级岛）：<strong>${gradeName()}</strong></p>
+        <p>开始级别（每日任务与默认年级岛，选几年级解锁一到几年级岛）：<strong>${gradeName()}</strong></p>
         <div class="parent-actions">
-          <button type="button" class="ghost-btn" data-action="set-level" data-grade="1">${gradeLevel() === 1 ? "🌱 一年级（当前）" : "🌱 改为一年级"}</button>
-          <button type="button" class="ghost-btn" data-action="set-level" data-grade="2">${gradeLevel() === 2 ? "🚀 二年级（当前）" : "🚀 改为二年级"}</button>
+          ${[1, 2, 3, 4, 5, 6].map((g) => `<button type="button" class="ghost-btn" data-action="set-level" data-grade="${g}">${GRADE_EMOJI[g]} ${gradeName(g)}${gradeLevel() === g ? "（当前）" : ""}</button>`).join("")}
         </div>
         <div class="parent-actions">
           <button type="button" class="ghost-btn" data-action="toggle-mute">${state.muted ? "🔇 音效已关（点开）" : "🔊 音效已开（点关）"}</button>
@@ -1572,7 +1801,7 @@ app.addEventListener("click", (event) => {
   const action = el.dataset.action;
   switch (action) {
     case "choose-level": {
-      state.gradeLevel = Number(el.dataset.grade) === 1 ? 1 : 2;
+      state.gradeLevel = isValidGradeLevel(Number(el.dataset.grade)) ? Number(el.dataset.grade) : 2;
       viewGrade = gradeLevel();
       save();
       sound.play("fanfare");
@@ -1581,11 +1810,11 @@ app.addEventListener("click", (event) => {
       break;
     }
     case "set-level": {
-      state.gradeLevel = Number(el.dataset.grade) === 1 ? 1 : 2;
+      state.gradeLevel = isValidGradeLevel(Number(el.dataset.grade)) ? Number(el.dataset.grade) : 2;
       viewGrade = gradeLevel();
       save();
       sound.play("tap");
-      toast(`开始级别已改为${gradeName()}，进度不会清零 ✅`);
+      toast(`开始级别已改为${gradeName()}，已解锁一到${gradeName()}岛，进度不会清零 ✅`);
       renderParent();
       break;
     }
@@ -1593,7 +1822,7 @@ app.addEventListener("click", (event) => {
     case "open-grade": sound.play("tap"); renderRoute(Number(el.dataset.grade), viewSubject); break;
     case "locked-island":
       sound.play("wrong");
-      toast(`${el.dataset.grade}年级岛还没解锁，先把一、二年级探险完吧 🔒`);
+      toast(`${gradeName(Number(el.dataset.grade))}岛还没解锁：请家长在家长页把开始级别改到${gradeName(Number(el.dataset.grade))}，就能解锁一到${gradeName(Number(el.dataset.grade))}岛啦 🔒`);
       break;
     case "switch-subject": sound.play("tap"); renderRoute(viewGrade, el.dataset.subject); break;
     case "start-node": startNode(el.dataset.node, "free"); break;
@@ -1721,7 +1950,55 @@ app.addEventListener("click", (event) => {
         finishPoetryGame();
       }
       break;
-    case "poetry-quit": poetryGame = null; renderPoetryHome(); break;
+    case "poetry-quit": {
+      const wasWenyan = poetryGame?.wenyan;
+      poetryGame = null;
+      if (wasWenyan) renderWenyanHome(); else renderPoetryHome();
+      break;
+    }
+    case "open-wenyan": sound.play("tap"); poetryGame = null; renderWenyanHome(); break;
+    case "wenyan-daily": sound.play("tap"); renderDailyWenyan(); break;
+    case "wenyan-famous": sound.play("tap"); renderWenyanFamousList(); break;
+    case "wenyan-piece": {
+      const piece = wenyanFamousList()[Number(el.dataset.index)];
+      if (piece) { sound.play("tap"); renderWenyanDetail(piece); }
+      break;
+    }
+    case "wenyan-line": {
+      const line = currentWenyanPiece?.sentences[Number(el.dataset.index)]?.text;
+      if (line) {
+        app.querySelectorAll(".wenyan-line").forEach((n) => n.classList.remove("lit"));
+        el.classList.add("lit", "read");
+        speak(line, "zh-CN");
+      }
+      break;
+    }
+    case "wenyan-keyword":
+      sound.play("pop");
+      toast(`「${el.dataset.word}」：${el.dataset.meaning}`, 3600);
+      break;
+    case "wenyan-speak": {
+      const today = dailyWenyan(DAILY_WENYAN, todayStr());
+      speak(today.text, "zh-CN");
+      break;
+    }
+    case "wenyan-speak-all":
+      if (currentWenyanPiece) speakPoemLines(currentWenyanPiece.sentences.map((s) => s.text));
+      break;
+    case "wenyan-daily-done": {
+      const w = ensureWenyan();
+      if (w.dailyReadDate !== todayStr()) {
+        w.dailyReadDate = todayStr();
+        touchStudyDay();
+        addPoints(POINTS.wenyanDaily, "文言文每日一句读完");
+        sound.play("fanfare");
+        particles(window.innerWidth / 2, window.innerHeight * 0.35, 90);
+        save();
+        renderDailyWenyan();
+      }
+      break;
+    }
+    case "wenyan-game": startWenyanGame(el.dataset.kind); break;
     case "claim-daily-card": claimDailyCard(); break;
     case "answer": answerQuestion(Number(el.dataset.index), el); break;
     case "next-question": nextQuestion(); break;
@@ -1800,7 +2077,7 @@ ensureDaily();
 if (needsLevelChoice(state)) {
   renderLevelChoice();
 } else {
-  if (state.gradeLevel !== 1 && state.gradeLevel !== 2) state.gradeLevel = 2;
+  if (!isValidGradeLevel(state.gradeLevel)) state.gradeLevel = 2;
   viewGrade = gradeLevel();
   save();
   renderHome();
