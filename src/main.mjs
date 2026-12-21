@@ -3,7 +3,7 @@ import {
   titleFor, starsFor, questionPoints, streakBonus, completionPoints, POINTS,
   nextReview, newWrongEntry, placementPassed, PLACEMENT_MAX_SKIP,
   nextStreakDays, todayStr, dailyCardReward, chestCardFor, rolloverDaily, nextUnownedCard,
-  needsLevelChoice, resolveGradeLevel, pickDailyNode, isGradeUnlocked, isValidGradeLevel,
+  needsLevelChoice, resolveGradeLevel, pickDailyNode, isGradeUnlocked, isValidGradeLevel, normalizeGradeLevel,
   isDragDistance, clampPan,
 } from "./engine.mjs";
 import {
@@ -55,7 +55,11 @@ let state = loadState();
 function loadState() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) return { ...defaultState(), ...JSON.parse(raw) };
+    if (raw) {
+      const loaded = { ...defaultState(), ...JSON.parse(raw) };
+      loaded.gradeLevel = normalizeGradeLevel(loaded.gradeLevel);
+      return loaded;
+    }
   } catch { /* 忽略损坏存档 */ }
   const fresh = defaultState();
   migrateOldProgress(fresh);
@@ -246,7 +250,7 @@ const GRADE_DESC = {
   6: "分数百分数、比例圆、文言文入门",
 };
 
-function gradeLevel() { return isValidGradeLevel(state.gradeLevel) ? state.gradeLevel : 2; }
+function gradeLevel() { return normalizeGradeLevel(state.gradeLevel) ?? 2; }
 function gradeName(g = gradeLevel()) { return `${["一", "二", "三", "四", "五", "六"][g - 1]}年级`; }
 
 function recommendedNode() {
@@ -285,6 +289,10 @@ function bindMapPan() {
   const pan = app.querySelector("#map-pan");
   if (!pan) return;
   let dragging = null;
+  // 注意：不要对 pan 调用 setPointerCapture。Chrome 下捕获会把随后的
+  // pointerup/click 重定向到捕获元素（pan 层），岛按钮的 click 永远
+  // 不触发，表现为点岛没反应（入口按钮不在地图层里所以正常）。
+  // 改为拖动期间在 window 上监听 move/up，click 目标保持原样。
   pan.addEventListener("pointerdown", (event) => {
     dragging = {
       id: event.pointerId,
@@ -292,9 +300,8 @@ function bindMapPan() {
       panX: mapPan.x, panY: mapPan.y,
     };
     mapDragMoved = false;
-    pan.setPointerCapture?.(event.pointerId);
   });
-  pan.addEventListener("pointermove", (event) => {
+  const onMove = (event) => {
     if (!dragging || event.pointerId !== dragging.id) return;
     const dx = event.clientX - dragging.startX;
     const dy = event.clientY - dragging.startY;
@@ -307,16 +314,26 @@ function bindMapPan() {
     const maxY = window.innerHeight * 0.09;
     mapPan = clampPan(dragging.panX + dx, dragging.panY + dy, maxX, maxY);
     pan.style.transform = `translate(${mapPan.x}px, ${mapPan.y}px)`;
-  });
+  };
   const endDrag = (event) => {
     if (!dragging || event.pointerId !== dragging.id) return;
     dragging = null;
     pan.classList.remove("grabbing");
-    // mapDragMoved 保持到随后的 click 被拦截后清除
-    setTimeout(() => { mapDragMoved = false; }, 0);
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", endDrag);
+    window.removeEventListener("pointercancel", endDrag);
+    // 真拖动后只拦截紧接着的那一次 click；用时间戳兜底清除，
+    // 不能 setTimeout(0) 立刻清（可能赶在 click 之前），也不能不清（吞掉下一次轻点）。
+    if (mapDragMoved) {
+      const movedAt = Date.now();
+      setTimeout(() => { if (Date.now() - movedAt >= 300) mapDragMoved = false; }, 320);
+    }
   };
-  pan.addEventListener("pointerup", endDrag);
-  pan.addEventListener("pointercancel", endDrag);
+  pan.addEventListener("pointerdown", () => {
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+  });
   pan.addEventListener("click", (event) => {
     if (mapDragMoved) {
       event.stopPropagation();
@@ -326,8 +343,11 @@ function bindMapPan() {
   }, true);
 }
 
+let dailyBubbleCollapsed = false;
+
 function renderHome() {
   ensureDaily();
+  const level = gradeLevel();
   const rec = recommendedNode();
   const due = dueWrong().length + unlitCards().length;
   const d = state.daily;
@@ -343,8 +363,18 @@ function renderHome() {
   <section class="map-screen" aria-label="年级岛屿地图">
     <div class="map-pan" id="map-pan" style="transform: translate(${mapPan.x}px, ${mapPan.y}px)">
     <img class="map-bg" src="./assets/island-map.svg" alt="海洋中的六个年级岛屿" draggable="false">
-    <div class="glow-ring grade-${gradeLevel()}"></div>
+    <div class="glow-ring grade-${level}"></div>
     ${sparkles}
+    ${ISLANDS.map((island) => {
+      const locked = !isGradeUnlocked(island.grade, level);
+      return `
+      <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === level ? "current" : ""}" style="${island.style}"
+        data-action="${locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
+        aria-label="${island.label}${locked ? "（未解锁）" : ""}">
+        <span class="island-label">${island.grade === level ? "⭐ " : ""}${island.label}${locked ? " 🔒" : ""}</span>
+      </button>`;
+    }).join("")}
+    </div>
     <div class="hud">
       <span class="pill title-pill">🫧 Zoe · ${esc(titleFor(state.points))}</span>
       <span class="pill" id="hud-stars">⭐ ${totalStars()}</span>
@@ -352,18 +382,11 @@ function renderHome() {
       <span class="pill">🃏 ${ownedCards()}/${CARDS.length}</span>
       <span class="pill">🔥 ${state.streakDays} 天</span>
     </div>
-    ${ISLANDS.map((island) => {
-      const locked = !isGradeUnlocked(island.grade, gradeLevel());
-      return `
-      <button type="button" class="island-btn ${locked ? "locked" : ""} ${island.grade === gradeLevel() ? "current" : ""}" style="${island.style}"
-        data-action="${locked ? "locked-island" : "open-grade"}" data-grade="${island.grade}"
-        aria-label="${island.label}${locked ? "（未解锁）" : ""}">
-        <span class="island-label">${island.grade === gradeLevel() ? "⭐ " : ""}${island.label}${locked ? " 🔒" : ""}</span>
-      </button>`;
-    }).join("")}
-    </div>
-    <aside class="daily-bubble">
-      <h3>📋 ${gradeName()}今日任务</h3>
+    <aside class="daily-bubble ${dailyBubbleCollapsed ? "collapsed" : ""}">
+      <h3>📋 ${gradeName()}今日任务
+        <button type="button" class="bubble-toggle" data-action="toggle-daily-bubble" aria-label="${dailyBubbleCollapsed ? "展开今日任务" : "收起今日任务"}">${dailyBubbleCollapsed ? "展开 ▾" : "收起 ▴"}</button>
+      </h3>
+      <div class="daily-bubble-body">
       <ul>
         <li class="${d.newDone ? "done" : ""}">新学一关${rec ? `：${SUBJECTS.find((s) => s.key === rec.subject).name}「${esc(rec.title)}」` : ""}</li>
         <li class="${d.reviewDone ? "done" : ""}">复习错题${due > 0 ? `（${due} 道到期）` : ""}</li>
@@ -377,6 +400,7 @@ function renderHome() {
         : dailyRewardNow.action === "points"
           ? `<button type="button" class="primary-btn" data-action="claim-daily-card">🎁 领取额外 🐾 +${dailyRewardNow.points}</button>`
           : `<button type="button" class="primary-btn" data-action="daily-start">开始探险</button>`}
+      </div>
     </aside>
     <div class="map-corner">
       <button type="button" class="corner-btn" data-action="open-album">🃏 动物图鉴</button>
@@ -1818,6 +1842,11 @@ app.addEventListener("click", (event) => {
       renderParent();
       break;
     }
+    case "toggle-daily-bubble":
+      dailyBubbleCollapsed = !dailyBubbleCollapsed;
+      sound.play("tap");
+      renderHome();
+      break;
     case "go-home": sound.play("tap"); session = null; poetryGame = null; stopSudokuTimer(); window.speechSynthesis?.cancel(); renderHome(); break;
     case "open-grade": sound.play("tap"); renderRoute(Number(el.dataset.grade), viewSubject); break;
     case "locked-island":

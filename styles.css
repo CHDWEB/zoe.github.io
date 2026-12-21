@@ -34,6 +34,7 @@ button { font-family: inherit; cursor: pointer; border: 0; }
 .hud {
   position: absolute; top: max(12px, env(safe-area-inset-top)); left: 14px; z-index: 6;
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap; max-width: 72%;
+  pointer-events: none;
 }
 .pill {
   background: rgba(255,248,225,.95); color: #7a5410; border: 2px solid #e8c96a;
@@ -52,15 +53,26 @@ button { font-family: inherit; cursor: pointer; border: 0; }
 }
 .island-btn.locked .island-label { border-color: #9aa5ad; color: #5b6b73; }
 .island-btn:active .island-label { transform: translateX(-50%) scale(.94); }
+/* 今日任务气泡：放在左上 HUD 下方，避开右上角六年级岛；
+   容器本身不拦截点击（点击穿透到岛屿），只有按钮可点；可收起。 */
 .daily-bubble {
-  position: absolute; right: 16px; top: max(12px, env(safe-area-inset-top)); z-index: 6;
-  width: 272px; background: rgba(255,247,230,.96); border: 2px dashed #e8a93d;
-  border-radius: 20px; padding: 14px 18px; box-shadow: 0 6px 20px rgba(0,0,0,.22);
+  position: absolute; left: 14px; top: calc(max(12px, env(safe-area-inset-top)) + 58px); z-index: 6;
+  width: 252px; background: rgba(255,247,230,.94); border: 2px dashed #e8a93d;
+  border-radius: 20px; padding: 12px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.22);
+  pointer-events: none;
+}
+.daily-bubble button { pointer-events: auto; }
+.daily-bubble.collapsed .daily-bubble-body { display: none; }
+.daily-bubble h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bubble-toggle {
+  background: rgba(255,255,255,.9); border: 2px solid #e8a93d; color: #7a4d00;
+  border-radius: 999px; padding: 2px 12px; font-size: 14px; font-weight: 800; flex: none;
 }
 .daily-bubble h3 { font-size: 20px; margin-bottom: 8px; }
 .daily-bubble li { margin: 7px 0 7px 20px; font-size: 17px; line-height: 1.45; }
 .daily-bubble li.done { color: #2e7d32; text-decoration: line-through; }
-.map-corner { position: absolute; right: 16px; bottom: 14px; z-index: 6; display: flex; gap: 10px; }
+.map-corner { position: absolute; right: 16px; bottom: 14px; z-index: 6; display: flex; gap: 10px; pointer-events: none; }
+.map-corner .corner-btn { pointer-events: auto; }
 .corner-btn {
   background: rgba(255,255,255,.95); border: 2px solid #8db8e8; color: #0b4f6c;
   border-radius: 999px; padding: 12px 22px; font-size: 18px; font-weight: 800;

@@ -4,6 +4,7 @@ import {
   nextReview, newWrongEntry, placementPassed, assignChests, nextStreakDays,
   dailyCardReward, chestCardFor, nextUnownedCard, rolloverDaily,
   hasProgress, needsLevelChoice, resolveGradeLevel, pickDailyNode, isGradeUnlocked, isValidGradeLevel,
+  normalizeGradeLevel, lockedGrades,
   isDragDistance, clampPan,
 } from "../src/engine.mjs";
 
@@ -151,6 +152,22 @@ assert.equal(isValidGradeLevel(0), false);
 assert.equal(isValidGradeLevel(7), false);
 assert.equal(isValidGradeLevel(null), false);
 assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: 6 }), 6);
+// 每档锁定集合：选 6 全解锁、选 5 只锁 6、选 2 锁 3-6、选 1 锁 2-6
+assert.deepEqual(lockedGrades(6), []);
+assert.deepEqual(lockedGrades(5), [6]);
+assert.deepEqual(lockedGrades(4), [5, 6]);
+assert.deepEqual(lockedGrades(3), [4, 5, 6]);
+assert.deepEqual(lockedGrades(2), [3, 4, 5, 6]);
+assert.deepEqual(lockedGrades(1), [2, 3, 4, 5, 6]);
+// 字符串级别（存档/导入）也要认，不能误判回退二年级导致锁标残留
+assert.equal(normalizeGradeLevel("6"), 6);
+assert.deepEqual(lockedGrades("6"), []);
+assert.equal(isGradeUnlocked(3, "6"), true);
+assert.equal(isGradeUnlocked(5, "6"), true);
+assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: "6" }), 6);
+assert.equal(normalizeGradeLevel("x"), null);
+assert.equal(normalizeGradeLevel(0), null);
+assert.equal(normalizeGradeLevel(7), null);
 assert.equal(resolveGradeLevel({ ...freshState, gradeLevel: 5 }), 5);
 assert.equal(needsLevelChoice({ ...freshState, gradeLevel: 4 }), false);
 

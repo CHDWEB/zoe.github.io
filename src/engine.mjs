@@ -193,9 +193,25 @@ export function isValidGradeLevel(g) {
   return Number.isInteger(g) && g >= MIN_GRADE && g <= MAX_GRADE;
 }
 
+// 级别归一化：存档/导入数据里可能是字符串 "6"，统一转成整数；非法返回 null。
+// （旧版 isValidGradeLevel 只认整数，字符串级别会被误判为未选、回退二年级，
+// 表现为选了六年级三到五年级岛仍带锁标。）
+export function normalizeGradeLevel(g) {
+  const n = Number(g);
+  return Number.isInteger(n) && n >= MIN_GRADE && n <= MAX_GRADE ? n : null;
+}
+
 // 年级岛是否解锁：年级 ≤ 所选级别即开放（向下兼容）。
 export function isGradeUnlocked(grade, gradeLevel) {
-  return isValidGradeLevel(grade) && isValidGradeLevel(gradeLevel) && grade <= gradeLevel;
+  const g = normalizeGradeLevel(grade);
+  const level = normalizeGradeLevel(gradeLevel);
+  return g !== null && level !== null && g <= level;
+}
+
+// 某级别下被锁定的年级集合：选 6 为 []，选 5 为 [6]，选 2 为 [3,4,5,6]。
+export function lockedGrades(gradeLevel) {
+  const level = normalizeGradeLevel(gradeLevel) ?? 2;
+  return [1, 2, 3, 4, 5, 6].filter((g) => g > level);
 }
 
 // 是否已有学习进度：积分、星星、动物卡、错题、数独、诗词任一有记录。
@@ -214,12 +230,13 @@ export function hasProgress(state) {
 
 // 首次打开且无任何进度才需要选级别；老用户不打扰。
 export function needsLevelChoice(state) {
-  return !isValidGradeLevel(state?.gradeLevel) && !hasProgress(state);
+  return normalizeGradeLevel(state?.gradeLevel) === null && !hasProgress(state);
 }
 
 // 已选级别直接用；老用户（有进度未选）默认二年级；新用户返回 null 待选择。
 export function resolveGradeLevel(state) {
-  if (isValidGradeLevel(state?.gradeLevel)) return state.gradeLevel;
+  const level = normalizeGradeLevel(state?.gradeLevel);
+  if (level !== null) return level;
   return hasProgress(state) ? 2 : null;
 }
 
@@ -228,7 +245,7 @@ export function resolveGradeLevel(state) {
 // 全部通关返回 null（走自选流程）。
 // routes: [{ grade, subject, nodes: [{ id, indexInRoute }] }]，stars: nodeId -> 星级
 export function pickDailyNode(routes, stars, gradeLevel, dayIndex = 0) {
-  const grade = isValidGradeLevel(gradeLevel) ? gradeLevel : 2;
+  const grade = normalizeGradeLevel(gradeLevel) ?? 2;
   const pickFromGrade = (g) => {
     const gradeRoutes = (routes || []).filter((r) => r.grade === g);
     if (!gradeRoutes.length) return null;
