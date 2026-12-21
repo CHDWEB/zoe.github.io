@@ -1,4 +1,4 @@
-const CACHE_NAME = "zoe-learning-v9";
+const CACHE_NAME = "zoe-learning-v10";
 const ASSETS = [
   "./",
   "./index.html",

@@ -1000,8 +1000,10 @@ function finishSudoku() {
 }
 
 /* ================= 诗词专区 =================
-   精选诗库（本地）出题保证适龄；在线诗词 API（poetry.palemoky.com，
-   免费无 Key）用于模糊搜索和每日一诗正文刷新，离线/限流时优雅降级。 */
+   精选诗库（本地）是每日一诗和出题的唯一正文来源，保证教材用字；
+   在线诗词 API（poetry.palemoky.com，免费无 Key）只用于模糊搜索。
+   API 合并多来源且不做异文校勘（如《别董大》一作「十里」），
+   每日一诗绝不能用 API 结果覆盖本地正文。 */
 
 const POETRY_API = "https://poetry.palemoky.com";
 const POETRY_GAMES = {
@@ -1107,27 +1109,12 @@ function renderPoemDetail(view) {
   </section>`;
 }
 
-let dailyRefreshTried = "";
+// 每日一诗只用本地精选正文（教材用字），不用在线 API 覆盖——
+// API 里同名诗常有异文版本（如「十里黄云」），且同题多首时
+// （《绝句》《己亥杂诗》）第一条未必是精选的这一首。
 function renderDailyPoem() {
   const poem = dailyPoem(POEMS, todayStr());
   renderPoemDetail({ ...poem, back: "open-poetry", daily: true });
-  // 尝试用在线 API 按诗名刷新正文（不阻塞，失败就用本地精选数据）
-  const today = todayStr();
-  if (dailyRefreshTried === today) return;
-  dailyRefreshTried = today;
-  const plainTitle = poem.title.replace(/（.*?）/g, "");
-  fetch(`${POETRY_API}/api/search?q=${encodeURIComponent(plainTitle)}`)
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-    .then((json) => {
-      const hit = (json.data || []).find((d) =>
-        d.title === plainTitle && d.author?.name === poem.author
-        && Array.isArray(d.content) && d.content.length >= 2 && d.content.length <= 12);
-      const box = document.querySelector("#poem-lines");
-      if (!hit || !box || currentPoemView?.title !== poem.title) return;
-      currentPoemView = { ...currentPoemView, lines: hit.content };
-      box.innerHTML = poemLinesHtml(hit.content);
-    })
-    .catch(() => { /* 离线/限流：本地数据照常读 */ });
 }
 
 /* ---- 搜诗词（在线 API 模糊搜索：诗人/诗名/诗句） ---- */
